@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}Risk Dashboard{% endblock %}
+{% block content %}
+<h1>Risk Dashboard</h1>
+<p class="muted">{{ file_name }} &middot; <a href="/select-property?file_id={{ file_id }}">&larr; back to property select</a></p>
+
+<table class="data-table dashboard">
+  <thead>
+    <tr>
+      <th>Property</th>
+      {% for name in category_names %}<th>{{ name }}</th>{% endfor %}
+      <th>High-risk categories</th>
+      <th>Total gaps</th>
+    </tr>
+  </thead>
+  <tbody>
+    {% for row in rows %}
+    <tr>
+      <td><a href="/property-summary?file_id={{ file_id }}&property={{ row.property | urlencode }}">{{ row.property }}</a></td>
+      {% for c in row.categories %}
+        <td class="risk-{{ c.risk | replace('–','none') }}">{{ c.count }}</td>
+      {% endfor %}
+      <td>{{ row.high_risk_categories }}</td>
+      <td>{{ row.total_gaps }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% endblock %}

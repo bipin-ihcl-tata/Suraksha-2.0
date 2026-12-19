@@ -1,0 +1,109 @@
+:root {
+  --ink: #1f2430;
+  --muted: #6b7280;
+  --border: #e3e5e9;
+  --high: #c0392b;
+  --medium: #b7791f;
+  --none: #4b5563;
+  --bg-high: #fdecea;
+  --bg-medium: #fdf3e0;
+}
+
+* { box-sizing: border-box; }
+
+body {
+  font-family: -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif;
+  color: var(--ink);
+  margin: 0;
+  background: #fafafa;
+}
+
+.topbar {
+  padding: 16px 24px;
+  border-bottom: 1px solid var(--border);
+  background: #fff;
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+
+.brand { font-weight: 700; text-decoration: none; color: var(--ink); font-size: 1.1rem; }
+.subtitle { color: var(--muted); font-size: 0.9rem; }
+
+.container { max-width: 1100px; margin: 0 auto; padding: 24px; }
+
+h1 { font-size: 1.4rem; margin-bottom: 4px; }
+h2 { font-size: 1.1rem; margin-top: 32px; }
+
+.muted { color: var(--muted); font-size: 0.9rem; }
+.empty { color: var(--muted); font-style: italic; }
+
+.card {
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-width: 480px;
+}
+
+label { font-size: 0.85rem; color: var(--muted); }
+
+select, input[type="text"], input:not([type]) {
+  padding: 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 0.95rem;
+}
+
+button, .button-link {
+  padding: 8px 14px;
+  border-radius: 6px;
+  border: 1px solid var(--ink);
+  background: var(--ink);
+  color: #fff;
+  cursor: pointer;
+  font-size: 0.9rem;
+  text-decoration: none;
+  display: inline-block;
+  width: fit-content;
+}
+
+.data-table {
+  width: 100%;
+  border-collapse: collapse;
+  background: #fff;
+  font-size: 0.88rem;
+  margin-top: 8px;
+}
+
+.data-table th, .data-table td {
+  border: 1px solid var(--border);
+  padding: 8px 10px;
+  text-align: left;
+  vertical-align: top;
+}
+
+.data-table th { background: #f3f4f6; }
+
+.risk-High { color: var(--high); font-weight: 600; background: var(--bg-high); }
+.risk-Medium { color: var(--medium); font-weight: 600; background: var(--bg-medium); }
+.risk-none { color: var(--none); }
+
+.overdue-row { background: var(--bg-high); }
+
+.tag {
+  display: inline-block;
+  background: var(--high);
+  color: #fff;
+  font-size: 0.7rem;
+  padding: 1px 6px;
+  border-radius: 4px;
+  vertical-align: middle;
+}
+
+.priority-urgent { font-weight: 700; }
+
+.dashboard th, .dashboard td { white-space: nowrap; }

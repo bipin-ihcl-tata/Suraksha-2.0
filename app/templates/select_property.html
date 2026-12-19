@@ -1,0 +1,22 @@
+{% extends "base.html" %}
+{% block title %}Project Suraksha — Select Property{% endblock %}
+{% block content %}
+<h1>{{ file_name }}</h1>
+<p class="muted"><a href="/">&larr; choose a different file</a></p>
+
+<form method="get" action="/property-summary" class="card">
+  <input type="hidden" name="file_id" value="{{ file_id }}" />
+  <label for="property">Property / hotel</label>
+  <input list="property-options" name="property" id="property" placeholder="Type a hotel code or name…" required autocomplete="off" />
+  <datalist id="property-options">
+    {% for p in properties %}
+      <option value="{{ p }}"></option>
+    {% endfor %}
+  </datalist>
+  <button type="submit">View summary</button>
+</form>
+
+<p>
+  <a class="button-link" href="/dashboard?file_id={{ file_id }}">View risk dashboard for all properties in this file →</a>
+</p>
+{% endblock %}

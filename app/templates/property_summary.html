@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+{% block title %}{{ summary.property }} — Summary{% endblock %}
+{% block content %}
+<h1>{{ summary.property }}</h1>
+<p class="muted">
+  <a href="/select-property?file_id={{ file_id }}">&larr; back</a>
+  &middot; as of {{ summary.as_of }}
+</p>
+
+<h2>At a Glance</h2>
+<table class="data-table">
+  <thead><tr><th>Category</th><th>Count</th><th>Risk Level</th></tr></thead>
+  <tbody>
+    {% for c in summary.categories %}
+    <tr class="risk-{{ c.risk | replace('–','none') }}">
+      <td>{{ c.name }}</td>
+      <td>{{ c.count }}</td>
+      <td>{{ c.risk }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+
+{% for c in summary.categories %}
+  {% if c.count > 0 %}
+  <h2>{{ c.name }} ({{ c.count }})</h2>
+  <table class="data-table detail">
+    <thead>
+      <tr>
+        <th>Area / Task</th>
+        <th>Legislation</th>
+        <th>Status</th>
+        <th>Due Date</th>
+        <th>Owner → Approver</th>
+        <th>Penalty</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for item in c['items'] %}
+      <tr class="{{ 'overdue-row' if item.is_overdue else '' }}">
+        <td>{{ item.label or '—' }}</td>
+        <td>{{ item.legislation or '—' }}</td>
+        <td>{{ item.status or '—' }}{% if item.is_overdue %} <span class="tag">OVERDUE</span>{% endif %}</td>
+        <td>{{ item.due_date or '—' }}</td>
+        <td>{{ item.owner or '—' }} → {{ item.approver or '—' }}</td>
+        <td>{{ item.penalty_type or '—' }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+{% endfor %}
+
+<h2>Consolidated Action List</h2>
+{% if summary.action_list %}
+<table class="data-table">
+  <thead><tr><th>#</th><th>Action</th><th>Responsible</th><th>Deadline</th><th>Priority</th></tr></thead>
+  <tbody>
+    {% for a in summary.action_list %}
+    <tr class="priority-{{ a.priority | lower }}">
+      <td>{{ a.number }}</td>
+      <td>{{ a.action }}</td>
+      <td>{{ a.responsible }}</td>
+      <td>{{ a.deadline }}</td>
+      <td>{{ a.priority }}</td>
+    </tr>
+    {% endfor %}
+  </tbody>
+</table>
+{% else %}
+<p class="empty">No open action items for this property.</p>
+{% endif %}
+{% endblock %}
