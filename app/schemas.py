@@ -1,3 +1,5 @@
+from typing import Literal
+
 from pydantic import BaseModel
 
 
@@ -26,6 +28,20 @@ class ActionItemOut(BaseModel):
     action_original: str | None = None  # the deterministic action text, if the narrator overlaid a rewrite
 
 
+class RejectedField(BaseModel):
+    field: str
+    reason: str
+    action_number: int | None = None
+    category: str | None = None
+    callout: int | None = None
+
+
+class NarrativeValidation(BaseModel):
+    status: Literal["not_required", "passed", "rejected", "unavailable", "narration_failed"]
+    reviewed_fields: int
+    rejected_fields: list[RejectedField]
+
+
 class SummaryResponse(BaseModel):
     property: str
     as_of: str
@@ -33,9 +49,11 @@ class SummaryResponse(BaseModel):
     action_list: list[ActionItemOut]
     markdown_report: str
     banner: str | None = None
+    glance_callouts: list[dict] = []
     unique_item_count: int | None = None
     warnings: list[str] = []
     needs_review: bool = False
+    validation: NarrativeValidation
     overdue_count: int | None = None
     approval_ageing: dict = {}
     city: str | None = None

@@ -113,7 +113,7 @@ def _bootstrap_from_plan(plan: Plan) -> VocabularyBundle:
     for cat_key, rule in plan.categories.items():
         if not rule.derivable or rule.filter is None:
             continue
-        for field_name, values in _filter_values_by_field(rule.filter).items():
+        for field_name, values in filter_values_by_field(rule.filter).items():
             action_values.setdefault(field_name, set()).update(values)
             for v in values:
                 category_for_value.setdefault(field_name, {})[normalize_value(v)] = cat_key
@@ -169,7 +169,7 @@ def _bootstrap_from_plan(plan: Plan) -> VocabularyBundle:
     return bundle
 
 
-def _filter_values_by_field(f) -> dict[str, set[str]]:
+def filter_values_by_field(f) -> dict[str, set[str]]:
     out: dict[str, set[str]] = {}
     if f.field is not None:
         values = set(f.values or [])
@@ -178,7 +178,7 @@ def _filter_values_by_field(f) -> dict[str, set[str]]:
         if values:
             out.setdefault(f.field, set()).update(values)
     for sub in f.of or []:
-        for k, v in _filter_values_by_field(sub).items():
+        for k, v in filter_values_by_field(sub).items():
             out.setdefault(k, set()).update(v)
     return out
 
@@ -202,7 +202,7 @@ def apply_to_plan(plan: Plan, bundle: VocabularyBundle) -> Plan:
             if classification == ACTION:
                 canonical = entry.get("canonical_value")
                 if canonical and normalize_value(canonical) != norm:
-                    value_maps.setdefault(field_name, {})[label] = canonical
+                    value_maps.setdefault(key, {})[label] = canonical
             elif classification == NON_ACTION:
                 bucket = non_action.setdefault(field_name, [])
                 if label not in bucket:

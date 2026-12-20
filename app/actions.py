@@ -1,8 +1,7 @@
 """Builds the Consolidated Action List: one row per distinct task/occurrence,
 never grouped by owner+deadline -- the team needs to know exactly what to do,
-who must do it and by when, without cross-referencing earlier pages. No
-LLM-written text: every action's wording is a deterministic template over
-structured fields.
+who must do it and by when, without cross-referencing earlier pages. Wording starts from
+structured fields and may later receive a reviewed narrative edit.
 """
 
 from __future__ import annotations
@@ -36,6 +35,8 @@ def _action_text(cat_key: str, item: dict) -> str:
         text = f"Approve the {label} update on the Suraksha tool."
     elif cat_key == "E":
         status_norm = (item.get("status") or "").strip().lower()
+        if label.casefold().startswith("obtain "):
+            label = label[7:].strip()
         template = _E_STATUS_VERB.get(status_norm, "Review and resolve {label}'s status.")
         text = template.format(label=label)
     else:
@@ -46,15 +47,6 @@ def _action_text(cat_key: str, item: dict) -> str:
         text += f" -- NEEDS RECONCILIATION: {'; '.join(conflicts)}"
     elif item.get("date_missing_warning"):
         text += " (Overdue \u00b7 days unavailable)"
-    return text
-
-
-def _combined_cd_text(item: dict) -> str:
-    label = item.get("label") or "this license"
-    text = f"Confirm renewal of {label} with the licensing authority and approve the tool update."
-    conflicts = item.get("reconciliation_conflicts") or []
-    if conflicts:
-        text += f" -- NEEDS RECONCILIATION: {'; '.join(conflicts)}"
     return text
 
 
@@ -84,58 +76,37 @@ def _deadline_label(due_date: date | None, is_overdue: bool, today: date) -> str
     return f"By {fmt_table_date(due_date)}"
 
 
-def _priority(item: dict, today: date) -> str:
-    if item.get("is_overdue"):
-        return "Critical"
-    return risk.action_priority([item], today)
-
-
 def build_action_list(categories: list[dict], today: date) -> list[dict]:
-    """`categories` is the executor's per-category result list: each entry has
-    `key` ('A'..'E'), `derivable`, `items` (normalized rows). One action row
-    per distinct occurrence; a license that is both Renewal Due (C) and
-    Pending Approver Action (D) becomes a single combined row naming both
-    steps, counted once."""
-    by_key: dict[str, list[dict]] = {cat["key"]: cat["items"] for cat in categories if cat.get("derivable", True)}
+    """One action per occurrence. Keep the category rows intact for detail tables."""
+    groups: dict[str, list[tuple[str, dict]]] = {}
+    for cat in categories:
+        if cat.get("derivable", True):
+            for item in cat["items"]:
+                groups.setdefault(item["occurrence_key"], []).append((cat["key"], item))
 
-    c_by_occurrence = {item["occurrence_key"]: item for item in by_key.get("C", [])}
-    d_items = by_key.get("D", [])
-    combined_keys = {item["occurrence_key"] for item in d_items if item["occurrence_key"] in c_by_occurrence}
+    rows = []
+    for occurrence, entries in groups.items():
+        # Owner steps precede sign-off even when D is listed before E.
+        entries.sort(key=lambda pair: pair[0] in ("B", "D"))
+        items = [item for _, item in entries]
+        has_owner_step = any(key in ("A", "C", "E") for key, _ in entries)
+        steps = []
+        people = []
+        for key, item in entries:
+            if key in ("B", "D") and has_owner_step:
+                steps.append("Approve the tool update.")
+            else:
+                steps.append(_action_text(key, item))
+            people.append(_responsible(key, item))
 
-    rows: list[dict] = []
-
-    for key in ("A", "B", "C", "D", "E"):
-        items = by_key.get(key, [])
-        for item in items:
-            if key == "C" and item["occurrence_key"] in combined_keys:
-                continue  # folded into the combined C/D row below instead
-            if key == "D" and item["occurrence_key"] in combined_keys:
-                c_item = c_by_occurrence[item["occurrence_key"]]
-                rows.append(
-                    {
-                        "action": _combined_cd_text(c_item),
-                        "responsible": f"{c_item.get('owner') or 'Unassigned'} \u2192 {item.get('approver') or 'Unassigned'}",
-                        "due_date": c_item.get("due_date"),
-                        "is_overdue": bool(c_item.get("is_overdue") or item.get("is_overdue")),
-                        "merged_item": c_item,
-                        "occurrence_key": item["occurrence_key"],
-                    }
-                )
-                continue
-
-            rows.append(
-                {
-                    "action": _action_text(key, item),
-                    "responsible": _responsible(key, item),
-                    "due_date": item.get("due_date"),
-                    "is_overdue": bool(item.get("is_overdue")),
-                    "merged_item": item,
-                    "occurrence_key": item["occurrence_key"],
-                }
-            )
-
-    for row in rows:
-        row["priority"] = _priority(row["merged_item"], today)
+        rows.append({
+            "occurrence_key": occurrence,
+            "action": " ".join(dict.fromkeys(steps)),
+            "responsible": " → ".join(dict.fromkeys(people)),
+            "due_date": min((i["due_date"] for i in items if i.get("due_date")), default=None),
+            "is_overdue": any(i.get("is_overdue") for i in items),
+            "priority": risk.action_priority(items, today),
+        })
 
     priority_order = {"Critical": 0, "High": 1, "Medium": 2}
     rows.sort(key=lambda r: (priority_order.get(r["priority"], 9), r["due_date"] or date.max, r["occurrence_key"]))

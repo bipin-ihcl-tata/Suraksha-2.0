@@ -63,7 +63,7 @@
 
   <div class="glance-callouts">
     {% if summary.unique_item_count %}
-    <p class="callout-headline">{{ summary.unique_item_count }} item{{ 's' if summary.unique_item_count != 1 else '' }} need action</p>
+    <p class="callout-headline">{{ summary.banner }}</p>
     {% for callout in summary.glance_callouts %}
     <div class="callout callout-{{ callout.kind }}">
       <span class="callout-label">{{ callout.label }}</span>
@@ -71,7 +71,7 @@
     </div>
     {% endfor %}
     {% else %}
-    <p class="empty">No outstanding actions were identified in the available categories.</p>
+    <p class="empty">{{ summary.banner }}</p>
     {% endif %}
   </div>
 </div>
@@ -79,6 +79,15 @@
 {% if summary.warnings %}
 <ul class="warnings">
   {% for w in summary.warnings %}<li>{{ w }}</li>{% endfor %}
+  {% for issue in summary.validation.rejected_fields %}
+  <li>
+    {% if issue.action_number %}Action #{{ issue.action_number }} &middot; {% endif %}
+    {% if issue.category %}Section {{ issue.category }} &middot; {% endif %}
+    {% if issue.callout %}At a Glance &middot; {{ summary.glance_callouts[issue.callout - 1].label }} &middot; {% endif %}
+    {{ {'label': 'Task / License', 'penalty_type': 'Penalty', 'action': 'Action wording', 'category_note': 'Section note', 'description': 'Description', 'banner': 'Summary', 'legislation': 'Legislation'}[issue.field] }}
+    &middot; {{ issue.reason }}
+  </li>
+  {% endfor %}
 </ul>
 {% endif %}
 

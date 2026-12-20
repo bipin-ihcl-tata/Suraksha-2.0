@@ -153,12 +153,32 @@ def sync(plan: Plan, data: dict) -> VocabSyncResult:
                 rows = role_rows_cache[role]
                 distribution = _observed_values(data, plan, role, field_name)
                 digest = _evidence_digest(distribution)
+                allowed_actions = {}
+                for category, rule in plan.categories.items():
+                    if rule.derivable and role in rule.sheets and rule.filter:
+                        values = vstore.filter_values_by_field(rule.filter).get(field_name)
+                        if values:
+                            allowed_actions[category] = sorted(values)
 
                 for norm, (label, count) in distribution.items():
                     existing = bundle.get(role, field_name, norm)
                     if existing is not None and existing["classification"] != vstore.UNRESOLVED:
-                        continue  # already decided -- reuse it, zero additional calls
-                    if existing is not None and existing.get("last_seen_evidence_digest") == digest:
+                        # An old mapping can predate field/role checks. Recheck it
+                        # against this export before allowing it to suppress a call.
+                        if existing["classification"] != vstore.ACTION:
+                            continue
+                        request = {"role": role, "field": field_name, "observed_value": label}
+                        if existing["source"] == "builtin":
+                            # A filter value like "Not Updated" can be shared by
+                            # different categories. Use this role's rules only.
+                            if not allowed_actions or any(
+                                executor.norm(existing["canonical_value"]) == executor.norm(v)
+                                for values in allowed_actions.values() for v in values
+                            ):
+                                continue
+                        elif _validate_proposal(plan, data, existing, request, rows)[0]:
+                            continue
+                    elif existing is not None and existing.get("last_seen_evidence_digest") == digest:
                         # Still unresolved, and nothing about the evidence changed since the
                         # last attempt -- reuse the pending result rather than re-asking.
                         unresolved_out.append(UnresolvedValue(role, field_name, label, _affected_properties(rows, field_name, norm)))
@@ -170,6 +190,7 @@ def sync(plan: Plan, data: dict) -> VocabSyncResult:
                             "role": role,
                             "field": field_name,
                             "source_column": plan.columns[role][field_name],
+                            "allowed_actions": allowed_actions,
                             "observed_value": label,
                             "normalized_value": norm,
                             "distribution": {v[0]: v[1] for v in distribution.values()},
@@ -221,7 +242,7 @@ def sync(plan: Plan, data: dict) -> VocabSyncResult:
             if req is None:
                 continue  # the model proposed something we never asked about -- ignore it, never trust it blindly
 
-            ok, reason = _validate_proposal(plan, data, proposal, req)
+            ok, reason = _validate_proposal(plan, data, proposal, req, role_rows_cache[req["role"]])
             classification = proposal["classification"] if ok else vstore.UNRESOLVED
             entry = {
                 "original_label": req["observed_value"],
@@ -264,9 +285,10 @@ def sync(plan: Plan, data: dict) -> VocabSyncResult:
         return VocabSyncResult(plan=vstore.apply_to_plan(plan, bundle), llm_called=True, newly_resolved=newly_resolved, unresolved=unresolved_out, revision=bundle.revision)
 
 
-def _validate_proposal(plan: Plan, data: dict, proposal: dict, request: dict) -> tuple[bool, str]:
-    """Python owns the decision, not the model's confidence score. Reject
-    anything that doesn't check out against the real data."""
+def _validate_proposal(
+    plan: Plan, data: dict, proposal: dict, request: dict, rows: list[dict] | None = None
+) -> tuple[bool, str]:
+    """An action mapping must put the observed rows in the promised category."""
     classification = proposal.get("classification")
     if classification not in vstore.CLASSIFICATIONS:
         return False, f"unknown classification '{classification}'"
@@ -278,13 +300,18 @@ def _validate_proposal(plan: Plan, data: dict, proposal: dict, request: dict) ->
         if not canonical_value:
             return False, "action classification requires a canonical_value"
         rule = plan.categories[category]
-        allowed = set()
-        if rule.filter is not None:
-            allowed = {vstore.normalize_value(v) for v in (rule.filter.values or [])}
-            if rule.filter.value:
-                allowed.add(vstore.normalize_value(rule.filter.value))
-        if vstore.normalize_value(canonical_value) not in allowed:
-            return False, f"canonical_value '{canonical_value}' is not one of category {category}'s existing filter values"
+        role, field = request["role"], request["field"]
+        if role not in rule.sheets or rule.filter is None:
+            return False, f"category {category} does not filter the source role {role}"
+        allowed = vstore.filter_values_by_field(rule.filter).get(field, set())
+        if executor.norm(canonical_value) not in {executor.norm(value) for value in allowed}:
+            return False, f"category {category} does not match {field} to {canonical_value}"
+        if rows is None:
+            rows = executor.normalize_role(data, plan, role)
+        observed = vstore.normalize_value(request["observed_value"])
+        affected = [r for r in rows if vstore.normalize_value(r.get(field)) == observed]
+        if not affected or not all(executor.match_filter(rule.filter, {**r, field: canonical_value}) for r in affected):
+            return False, f"mapping does not put all affected rows in category {category}"
     if proposal.get("confidence", 0) < 0.5:
         return False, "confidence below the minimum threshold for an automatic decision"
     return True, ""

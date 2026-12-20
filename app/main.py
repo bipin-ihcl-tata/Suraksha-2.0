@@ -10,7 +10,7 @@ from starlette.concurrency import run_in_threadpool
 
 from . import (
     actions, dates, excel_extract, executor, graph_client, narrator,
-    plan_store, profiler, reconcile, report, vocabulary_resolver,
+    plan_store, profiler, reconcile, report, validation_agent, vocabulary_resolver,
 )
 from .cache import TTLCache
 from .config import get_settings
@@ -180,17 +180,20 @@ def _summarize(data: dict, plan: Plan, property_string: str, cache_key_prefix: s
     if blocking_reason:
         raise HTTPException(status_code=422, detail={"message": blocking_reason, "property": property_string})
 
-    # Includes the narrator's own prompt version and enabled-state: without this, a
-    # summary cached before narration was turned on (or before a prompt change) would
-    # keep being served as "cached" after, silently hiding the narrator entirely.
+    # Share only completed reports across the HTML and JSON routes. A new
+    # status mapping or a changed reviewer must invalidate prior approvals.
     settings = get_settings()
-    cache_key = f"{cache_key_prefix}:{property_string}:{today.isoformat()}:{narrator.PROMPT_VERSION}:{settings.narrative_llm}"
+    cache_key = (
+        f"{cache_key_prefix}:{property_string}:{today.isoformat()}:vocab{gate.vocab.revision}:"
+        f"{narrator.PROMPT_VERSION}:{validation_agent.PROMPT_VERSION}:{settings.narrative_llm}"
+    )
     cached = _summary_cache.get(cache_key)
     if cached is not None:
         return cached
 
-    summary = narrator.generate(result, property_string, today, data, cache_key_prefix)
-    _summary_cache.set(cache_key, summary)
+    summary = narrator.generate(result, property_string, today, data)
+    if summary["validation"]["status"] not in ("unavailable", "narration_failed"):
+        _summary_cache.set(cache_key, summary)
     return summary
 
 
@@ -264,7 +267,7 @@ async def dashboard(request: Request, file_id: str):
     crashed = []
     for prop, result in batch_result.items():
         try:
-            summary = report.assemble(prop, today, result, data)
+            summary = report.assemble(prop, today, result, data, render_markdown=False)
         except Exception as exc:  # a genuinely malformed row for this unit must not take down the whole dashboard
             crashed.append({"property": prop, "reason": str(exc)})
             continue

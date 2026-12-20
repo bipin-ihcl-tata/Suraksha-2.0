@@ -210,6 +210,8 @@ Field-specific rules:
 - If evidence is contradictory, mixed, or simply not enough to be confident, classify
   "unresolved" - never guess, and never invent a category or a canonical_value that doesn't
   already exist in this plan.
+- For action proposals choose only a category and value listed in allowed_actions for
+  this exact source role and field. If none fits, return unresolved.
 
 Give one sentence of `evidence` per value citing the actual counts you were given, and a
 `confidence` between 0 and 1. A confidence below 0.5 will be treated as unresolved regardless
@@ -265,6 +267,7 @@ def _call_vocab_llm(requests: list[dict], feedback: str | None = None) -> list[d
         {
             "role": r["role"], "field": r["field"], "source_column": r["source_column"],
             "observed_value": r["observed_value"], "distribution": r["distribution"],
+            "allowed_actions": r["allowed_actions"],
             "missing": r["missing"], "evidence_for_new_value": {r["observed_value"]: r["evidence"]},
         }
         for r in requests

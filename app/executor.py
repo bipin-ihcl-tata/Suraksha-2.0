@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from datetime import date
 
-from . import dates
+from . import dates, vocabulary_store
 from .plan_schema import CATEGORY_KEYS, Filter, Plan
 
 _APPROVAL_TOOL_STATUS = {
@@ -16,13 +16,15 @@ _APPROVAL_TOOL_STATUS = {
 
 
 def norm(value) -> str:
-    return " ".join(str(value).strip().split()).casefold()
+    return vocabulary_store.normalize_value(value)
 
 
-def _apply_value_map(field: str, value, value_maps: dict[str, dict[str, str]]):
+def _apply_value_map(role: str, field: str, value, value_maps: dict[str, dict[str, str]]):
     if value in (None, ""):
         return value
-    field_map = value_maps.get(field)
+    # Resolved vocabulary is scoped to the sheet role. The original structural
+    # plan may also supply a field-wide map before vocabulary resolution.
+    field_map = value_maps.get(f"{role}:{field}", value_maps.get(field))
     if not field_map:
         return value
     target = norm(value)
@@ -37,7 +39,7 @@ def _normalize_row(role: str, row: dict, columns: dict[str, str], value_maps: di
     for field, column in columns.items():
         value = row.get(column)
         if field in ("status", "approval_status"):
-            value = _apply_value_map(field, value, value_maps)
+            value = _apply_value_map(role, field, value, value_maps)
         canonical[field] = value
     canonical["due_date"] = dates.parse_date(canonical.get("due_date"))
     canonical["application_date"] = dates.parse_date(canonical.get("application_date"))
@@ -352,6 +354,21 @@ def list_properties(data: dict, plan: Plan) -> list[str]:
     return sorted(props)
 
 
-def resolve_property(data: dict, plan: Plan, code: str) -> list[str]:
+def parse_property(property_string: str) -> tuple[str, str, str]:
+    """Split the final code once for both reporting and exact API lookup."""
+    location, sep, code = property_string.rpartition("-")
     code = code.strip()
-    return sorted({p for p in list_properties(data, plan) if code in p})
+    if not sep or not code.isalnum():
+        return "", property_string, ""
+    if " - " not in location and location.endswith(" ") and code.isalpha():
+        # A city and a one-word hotel name with no trailing code.
+        return "", property_string, ""
+    city, sep, name = location.partition(" - ")
+    return (city.strip(), name.strip(), code) if sep else ("", location.strip(), code)
+
+
+def resolve_property(data: dict, plan: Plan, code: str) -> list[str]:
+    code = code.strip().casefold()
+    if not code:
+        return []
+    return [p for p in list_properties(data, plan) if parse_property(p)[2].casefold() == code]

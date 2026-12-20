@@ -1,13 +1,11 @@
-"""Builds `markdown_report` and the rest of the `SummaryResponse` shape from
-executor output. Fixed template, Python-only — follows CLAUDE.md's "Output
-conventions" exactly."""
+"""Assemble structured hotel facts and render Markdown from final display fields."""
 
 from __future__ import annotations
 
 from datetime import date
 
-from . import actions, risk, workbook_meta
-from .dates import fmt_prose_date, fmt_short_date
+from . import actions, executor, risk, workbook_meta
+from .dates import fmt_prose_date, fmt_short_date, fmt_table_date
 
 CATEGORY_ORDER = ("A", "B", "C", "D", "E")
 CATEGORY_NAMES = {
@@ -18,26 +16,6 @@ CATEGORY_NAMES = {
     "E": "Licenses Expired / Not Obtained / Not Updated",
 }
 
-_GROUP_THRESHOLD = 6
-
-
-def _parse_property(property_string: str) -> tuple[str, str, str]:
-    """`"Mumbai - Taj Mahal Palace & Tower-1002"` -> `("Mumbai", "Taj Mahal Palace & Tower", "1002")`."""
-    if "-" not in property_string:
-        return "", property_string, ""
-    name_and_city, _, code = property_string.rpartition("-")
-    if not code.strip().isdigit():
-        return "", property_string, ""
-    if " - " in name_and_city:
-        city, _, name = name_and_city.partition(" - ")
-    else:
-        city, name = "", name_and_city
-    return city.strip(), name.strip(), code.strip()
-
-
-def _fmt_date(d: date | None) -> str:
-    return d.isoformat() if d else "—"
-
 
 def _at_a_glance_table(categories: list[dict]) -> str:
     lines = ["| Category | Count | Risk Level |", "|---|---|---|"]
@@ -46,8 +24,8 @@ def _at_a_glance_table(categories: list[dict]) -> str:
         if not cat.get("derivable", True):
             lines.append(f"| {name} | Not available in this file | – |")
             continue
-        count = len(cat["items"])
-        r = risk.category_risk(cat["items"])
+        count = cat["count"]
+        r = cat["risk"] if count else "Clear"
         risk_cell = f"**{r}**" if r in ("High", "Medium") else r
         lines.append(f"| {name} | {count} | {risk_cell} |")
     return "\n".join(lines)
@@ -82,7 +60,7 @@ def _banner(categories: list[dict]) -> str:
     if unique == 0:
         return ZERO_ACTIONS_TEXT
 
-    total_line = f"**{unique} action item{'s' if unique != 1 else ''} require action.**"
+    total_line = f"{unique} items require action." if unique != 1 else "1 item requires action."
     if expired:
         urgent = f" {expired} license{'s have' if expired != 1 else ' has'} already expired."
     elif overdue:
@@ -130,37 +108,30 @@ def _glance_callouts(action_list: list[dict], today: date) -> list[dict]:
     return buckets
 
 
-def _detail_rows_individual(cat_key: str, items: list[dict]) -> str:
+def _cell(value) -> str:
+    """Keep multi-line workbook text and literal pipes inside a Markdown cell."""
+    return " ".join(str(value if value not in (None, "") else "—").splitlines()).replace("|", r"\|")
+
+
+def _detail_rows(cat_key: str, items: list[dict]) -> str:
     is_license = cat_key in ("C", "D", "E")
-    header = "| Area | License | Legislation | Due Date | Owner → Approver |" if is_license else \
-        "| Area | Task | Legislation | Due Date | Owner → Approver |"
-    lines = [header, "|---|---|---|---|---|"]
+    headings = ["Area", "License" if is_license else "Task", "Legislation", "Due Date",
+                "Overdue By", "Penalty", "Owner", "Approver"]
+    if is_license:
+        headings.append("Tool Status")
+    lines = ["| " + " | ".join(headings) + " |", "|" + "---|" * len(headings)]
     for item in items:
-        date_label = _fmt_date(item.get("due_date"))
-        if item.get("is_overdue"):
-            date_label += " (overdue)" if not is_license else " (expired/overdue)"
-        lines.append(
-            f"| {item.get('area') or '—'} | {item.get('label') or '—'} | {item.get('legislation') or '—'} "
-            f"| {date_label} | {item.get('owner') or '—'} → {item.get('approver') or '—'} |"
-        )
-    return "\n".join(lines)
-
-
-def _detail_rows_grouped(cat_key: str, items: list[dict]) -> str:
-    noun = "license" if cat_key in ("C", "D", "E") else "compliance"
-    groups: dict[tuple, list[dict]] = {}
-    for item in items:
-        key = (item.get("due_date"), item.get("owner") or "Unassigned")
-        groups.setdefault(key, []).append(item)
-
-    lines = ["| Due Date | Area | Items | Owner → Approver |", "|---|---|---|---|"]
-    for (due_date, owner), group_items in sorted(groups.items(), key=lambda kv: kv[0][0] or date.max):
-        areas = sorted({i.get("area") for i in group_items if i.get("area")})
-        area_label = ", ".join(areas) if len(areas) <= 2 else "multiple departments"
-        n = len(group_items)
-        desc = f"{n} {area_label} {noun}{'s' if n != 1 else ''}" if areas else f"{n} {noun}{'s' if n != 1 else ''}"
-        approver = group_items[0].get("approver") or "—"
-        lines.append(f"| {_fmt_date(due_date)} | {area_label or '—'} | {desc} | {owner} → {approver} |")
+        days = item.get("overdue_days")
+        overdue = f"{days} day{'s' if days != 1 else ''}" if days is not None else None
+        if item.get("date_missing_warning"):
+            overdue = "unavailable"
+        due = item.get("due_date")
+        cells = [item.get("area"), item.get("label"), item.get("legislation"),
+                 fmt_table_date(date.fromisoformat(due)) if due else None,
+                 overdue, item.get("penalty_type"), item.get("owner"), item.get("approver")]
+        if is_license:
+            cells.append(item.get("tool_update_status"))
+        lines.append("| " + " | ".join(map(_cell, cells)) + " |")
     return "\n".join(lines)
 
 
@@ -180,22 +151,21 @@ def _approval_ageing_note(items: list[dict]) -> str | None:
     )
 
 
-def _detail_section(cat_key: str, items: list[dict]) -> str:
+def _detail_section(cat_key: str, items: list[dict], observation: str | None) -> str:
     name = CATEGORY_NAMES[cat_key]
     parts = [f"### {name} ({len(items)})"]
+
+    if observation:
+        parts.append(observation)
 
     overdue_items = [i for i in items if i.get("is_overdue")]
     pending_items = [i for i in items if not i.get("is_overdue")]
 
     if overdue_items:
-        label = "Expired / Overdue" if cat_key != "A" else "Overdue"
-        parts.append(f"**{label}:**\n\n{_detail_rows_individual(cat_key, overdue_items)}")
+        parts.append(f"**Overdue ({len(overdue_items)})**\n\n{_detail_rows(cat_key, overdue_items)}")
 
     if pending_items:
-        if len(pending_items) > _GROUP_THRESHOLD:
-            parts.append(f"**Due:**\n\n{_detail_rows_grouped(cat_key, pending_items)}")
-        else:
-            parts.append(f"**Due:**\n\n{_detail_rows_individual(cat_key, pending_items)}")
+        parts.append(f"**Due / Upcoming ({len(pending_items)})**\n\n{_detail_rows(cat_key, pending_items)}")
 
     if cat_key in ("B", "D"):
         note = _approval_ageing_note(items)
@@ -214,26 +184,34 @@ def _action_list_table(action_list: list[dict]) -> str:
     lines = ["| # | Action | Responsible | Deadline | Priority |", "|---|---|---|---|---|"]
     for a in action_list:
         priority = f"**{a['priority']}**" if a["priority"] in ("Critical", "High") else a["priority"]
-        lines.append(f"| {a['number']} | {a['action']} | {a['responsible']} | {a['deadline']} | {priority} |")
+        lines.append(f"| {a['number']} | {_cell(a['action'])} | {_cell(a['responsible'])} | {a['deadline']} | {priority} |")
     return "\n".join(lines)
 
 
-def build_markdown(property_string: str, categories: list[dict], action_list: list[dict]) -> str:
-    _city, name, code = _parse_property(property_string)
+def build_markdown(summary: dict) -> str:
+    """Render the same final display fields used by the HTML and JSON responses."""
+    name, code = summary["hotel_name"], summary["hotel_code"]
     header = f"## At a Glance — {name} ({code})" if code else f"## At a Glance — {name}"
-
-    parts = [header, _at_a_glance_table(categories), "", _banner(categories)]
-
-    for cat in categories:
-        if not cat.get("derivable", True) or not cat["items"]:
-            continue
-        parts.append("")
-        parts.append(_detail_section(cat["key"], cat["items"]))
-
-    parts.append("")
-    parts.append("### Consolidated Action List")
-    parts.append(_action_list_table(action_list))
-
+    parts = [header, "", _at_a_glance_table(summary["categories"]), "", summary["banner"], ""]
+    for bucket in summary["glance_callouts"]:
+        detail = bucket.get("description")
+        parts.append(f"- **{bucket['label']}**" + (f" — {detail}" if detail else ""))
+    for warning in summary["warnings"]:
+        parts.append(f"- {warning}")
+    for issue in summary.get("validation", {}).get("rejected_fields", []):
+        scope = ""
+        if "action_number" in issue:
+            scope = f"Action #{issue['action_number']} · "
+        elif "category" in issue:
+            scope = f"Section {issue['category']} · "
+        elif "callout" in issue:
+            scope = summary["glance_callouts"][issue["callout"] - 1]["label"] + " · "
+        parts.append(f"- {scope}{issue['field'].replace('_', ' ')} · {issue['reason']}")
+    for cat in summary["categories"]:
+        if cat["derivable"] and cat["items"]:
+            note = summary.get("category_notes", {}).get(cat["key"])
+            parts.extend(["", _detail_section(cat["key"], cat["items"], note)])
+    parts.extend(["", "### Consolidated Action List", _action_list_table(summary["action_list"])])
     return "\n".join(parts)
 
 
@@ -254,7 +232,8 @@ def _intro_text(city: str, name: str, code: str, source_report_date: date | None
     return text
 
 
-def assemble(property_string: str, today: date, executor_result: dict, data: dict | None = None) -> dict:
+def assemble(property_string: str, today: date, executor_result: dict, data: dict | None = None,
+             *, render_markdown: bool = True) -> dict:
     """`executor_result` is `executor.run_plan`'s output: `{key -> {derivable, note, items}}`
     for A-E. Builds the full `SummaryResponse`-shaped dict. `data` is the extracted
     workbook (optional, additive) -- used only to look up the workbook's own
@@ -270,7 +249,6 @@ def assemble(property_string: str, today: date, executor_result: dict, data: dic
     ]
 
     action_list = actions.build_action_list(categories, today)
-    markdown = build_markdown(property_string, categories, action_list)
 
     categories_out = []
     for cat in categories:
@@ -316,17 +294,16 @@ def assemble(property_string: str, today: date, executor_result: dict, data: dic
             f"(excluded from categories above to avoid double-counting with C): {names}"
         )
 
-    city, hotel_name, hotel_code = _parse_property(property_string)
+    city, hotel_name, hotel_code = executor.parse_property(property_string)
     source_report_date = workbook_meta.source_report_date(data) if data is not None else None
     source_period = workbook_meta.source_period(data) if data is not None else None
     unique = actions.unique_item_count(categories)
 
-    return {
+    summary = {
         "property": property_string,
         "as_of": today.isoformat(),
         "categories": categories_out,
         "action_list": action_list,
-        "markdown_report": markdown,
         "banner": _banner(categories),
         "glance_callouts": _glance_callouts(action_list, today),
         "unique_item_count": unique,
@@ -345,6 +322,9 @@ def assemble(property_string: str, today: date, executor_result: dict, data: dic
         "source_period": source_period,
         "intro_text": _intro_text(city, hotel_name, hotel_code, source_report_date, today, unique > 0),
     }
+    if render_markdown:
+        summary["markdown_report"] = build_markdown(summary)
+    return summary
 
 
 def _approval_ageing_summary(categories: list[dict]) -> dict:

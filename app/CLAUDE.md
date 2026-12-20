@@ -10,7 +10,10 @@ This folder is also a FastAPI backend (see the project root `README.md` for the 
 
 - `profiler.py` turns a workbook into a compact profile (sheet/column names, a few sample rows, distinct status values) — never full row data.
 - `planner.py` calls an LLM **once per new workbook layout** (cached by a layout fingerprint in `plan_store.py`) to produce a `Plan` — a sheet/column/value mapping, not a report.
-- `executor.py` applies that `Plan` with plain Python, deterministically, every time a summary is requested. `default_plan.json` encodes the mapping below for the known `ComplianceStatus-monica.sharma.xls` layout so the app needs no LLM call at all for that file.
+- `executor.py` applies the plan in Python. The known workbook layout uses `default_plan.json` and needs no planning call.
+- The API matches the full property code, including alphanumeric codes like `COIHCL`. Actions and overdue callouts count each occurrence once, even when an expired licence also needs approval. Category tables retain both entries.
+- New action mappings must match the source sheet role, field and actual category filter for every affected row. An unresolved mapping pauses reports for affected properties.
+- When `NARRATIVE_LLM=true`, `validation_agent.py` reviews only the wording submitted by `narrator.py`. Omitted summaries do not trigger review. Rejected edits include a reason in `validation.rejected_fields`. The HTML and Markdown reports use the same final fields as the JSON response. The dashboard skips both narrative calls.
 - The report's "as of" date is **always today** (`dates.today()`, `Asia/Kolkata`), never read from the workbook.
 
 The content below — the Workbook Structure Report, the confirmed category-to-sheet mapping, the output conventions — remains the source of truth: it's what a human doing ad hoc chat-based analysis should follow directly, and it's exactly what `default_plan.json`/`planner.py` encode for the app to apply mechanically. If you change the mapping here, update `default_plan.json` to match (or let the planner regenerate it against the new layout).
