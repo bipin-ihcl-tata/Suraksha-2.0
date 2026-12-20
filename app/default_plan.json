@@ -1,0 +1,115 @@
+{
+  "fingerprint": "d6904380a47eeed999cf2d60cdaed0794a2ae22d4ed51b75d0ac6ba3beec05f6",
+  "schema_version": 3,
+  "sheets": {
+    "compliance_due": "Due Compliances",
+    "compliance_overdue": "Overdue Compliances",
+    "license": "License",
+    "license_pending_owner": "Pending License - Owner",
+    "license_pending_approver": "Pending License - Approver"
+  },
+  "header_rows": {
+    "Due Compliances": 2,
+    "Overdue Compliances": 2,
+    "License": 3,
+    "Pending License - Owner": 3,
+    "Pending License - Approver": 3
+  },
+  "columns": {
+    "compliance_due": {
+      "property": "Property",
+      "area": "Department",
+      "title": "Compliance",
+      "legislation": "Legislation",
+      "due_date": "Due date",
+      "status": "Current Status",
+      "owner": "Owner",
+      "approver": "Approver",
+      "penalty": "Penalty Description",
+      "instance_id": "Intance Id",
+      "occurrence_id": "Compliance Status Id"
+    },
+    "compliance_overdue": {
+      "property": "Property",
+      "area": "Department",
+      "title": "Compliance",
+      "legislation": "Legislation",
+      "due_date": "Due date",
+      "status": "Current Status",
+      "owner": "Owner",
+      "approver": "Approver",
+      "penalty": "Penalty Description",
+      "instance_id": "Intance Id",
+      "occurrence_id": "Compliance Status Id"
+    },
+    "license": {
+      "property": "Property",
+      "area": "Department",
+      "title": "License Header",
+      "legislation": "Legislation",
+      "application_date": "Date of License Application",
+      "due_date": "Due date",
+      "status": "Status",
+      "approval_status": "Approval Status",
+      "owner": "Owner",
+      "approver": "Approver",
+      "penalty": "Penalty Description",
+      "instance_id": "Instance Id",
+      "owner_updated_on": "Owner Updated On"
+    },
+    "license_pending_owner": {
+      "property": "Property",
+      "instance_id": "Instance Id",
+      "status": "Status"
+    },
+    "license_pending_approver": {
+      "property": "Property",
+      "instance_id": "Instance Id",
+      "status": "Status"
+    }
+  },
+  "value_maps": {
+    "status": {},
+    "approval_status": {}
+  },
+  "categories": {
+    "A": {
+      "derivable": true,
+      "sheets": ["compliance_due", "compliance_overdue"],
+      "filter": {"op": "in", "field": "status", "values": ["Not Updated"]},
+      "dedupe_by": "occurrence_id"
+    },
+    "B": {
+      "derivable": false,
+      "reason": "Current Status on Due/Overdue Compliances is always 'Not Updated' and Approval Required is always 'Yes' across every row in this export; there is no compliance-side equivalent of 'Pending License - Approver'. No evidence of an owner-updated/awaiting-approval state for compliances."
+    },
+    "C": {
+      "derivable": true,
+      "sheets": ["license"],
+      "filter": {"op": "in", "field": "status", "values": ["Renewal Due", "Work In Progress"]}
+    },
+    "D": {
+      "derivable": true,
+      "sheets": ["license"],
+      "filter": {"op": "in", "field": "approval_status", "values": ["Pending for Approval"]}
+    },
+    "E": {
+      "derivable": true,
+      "sheets": ["license"],
+      "filter": {"op": "in", "field": "status", "values": ["Expired", "Not Obtained", "Not Updated"]}
+    }
+  },
+  "unmapped_values": ["SentBack"],
+  "recognized_non_action_values": {
+    "status": ["Valid"],
+    "approval_status": ["Approved", "NA"]
+  },
+  "confidence": 1.0,
+  "evidence": {
+    "A": "Due Compliances (3801 rows) and Overdue Compliances (156 rows) are not subsets of each other by Intance Id; unioned and reconciled by occurrence (Compliance Status Id), since Intance Id repeats across periods for recurring tasks (73 repeats across 20 units, each a distinct due date/status id, not a true duplicate).",
+    "B": "Current Status is 'Not Updated' for all 3801+156 rows; Approval Required is 'Yes' for all; no other status value or sheet exists for compliance approval state.",
+    "C": "License.Status distinct values include Renewal Due (40) and Work In Progress (110).",
+    "D": "License.Approval Status distinct values include Pending for Approval (97).",
+    "E": "License.Status distinct values include Expired (44), Not Obtained (1), Not Updated (9)."
+  }
+}

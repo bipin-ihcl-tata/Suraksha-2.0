@@ -1,29 +1,108 @@
 {% extends "base.html" %}
-{% block title %}Risk Dashboard{% endblock %}
+{% block title %}Command Centre{% endblock %}
 {% block content %}
-<h1>Risk Dashboard</h1>
-<p class="muted">{{ file_name }} &middot; <a href="/select-property?file_id={{ file_id }}">&larr; back to property select</a></p>
+<h1>Command Centre</h1>
+<p class="muted">{{ file_name }} &middot; calculated as of {{ portfolio.calculation_date | fmt_date }} &middot; <a href="/select-property?file_id={{ file_id }}">&larr; back to property select</a></p>
 
-<table class="data-table dashboard">
+<div class="portfolio-summary">
+  <div class="stat"><span class="stat-value">{{ portfolio.property_count }}</span><span class="stat-label">Properties covered</span></div>
+  <div class="stat"><span class="stat-value">{{ portfolio.unique_open_total }}</span><span class="stat-label">Unique open items</span></div>
+  <div class="stat"><span class="stat-value">{{ portfolio.unique_overdue_total }}</span><span class="stat-label">Unique overdue items</span></div>
+  <div class="stat"><span class="stat-value">{{ portfolio.expired_total }}</span><span class="stat-label">Expired licenses</span></div>
+  <div class="stat"><span class="stat-value">{{ portfolio.pending_approvals_total }}</span><span class="stat-label">Pending license approvals</span></div>
+  <div class="stat"><span class="stat-value">{{ portfolio.needs_review_count }}</span><span class="stat-label">Units blocked / needing review</span></div>
+</div>
+<p class="muted">
+  Category counts can overlap (e.g. a license can be both Renewal Due and Pending Approver Action) -- totals above are deduplicated by occurrence, not a sum of the table's columns.
+  {% if portfolio.blocked_count %}Totals exclude {{ portfolio.blocked_count }} blocked unit(s) ({{ portfolio.reliable_count }} of {{ portfolio.property_count }} units are included).{% endif %}
+</p>
+
+{% if portfolio.crashed_count %}
+<p class="warning-note">{{ portfolio.crashed_count }} unit(s) could not be computed at all and are excluded from the table: {{ crashed | map(attribute='property') | join(', ') }}.</p>
+{% endif %}
+
+{% if portfolio.central_warnings %}
+<ul class="warning-note">
+  {% for w in portfolio.central_warnings %}<li>{{ w }}</li>{% endfor %}
+</ul>
+{% endif %}
+
+<div class="dashboard-controls">
+  <input id="unit-search" type="text" placeholder="Search by hotel name or code&hellip;" autocomplete="off" />
+  <label><input type="checkbox" class="filter-cb" data-filter="high" /> High risk</label>
+  <label><input type="checkbox" class="filter-cb" data-filter="overdue" /> Overdue</label>
+  <label><input type="checkbox" class="filter-cb" data-filter="pending" /> Pending approval</label>
+  <label><input type="checkbox" class="filter-cb" data-filter="review" /> Review required</label>
+</div>
+
+<div class="table-scroll">
+<table class="data-table dashboard" id="dashboard-table">
   <thead>
     <tr>
-      <th>Property</th>
-      {% for name in category_names %}<th>{{ name }}</th>{% endfor %}
-      <th>High-risk categories</th>
-      <th>Total gaps</th>
+      <th class="sticky-col">Property</th>
+      {% for name in category_names %}<th title="{{ name }}">{{ name | truncate(18, True, '…') }}</th>{% endfor %}
+      <th title="Distinct open occurrences, deduplicated">Open</th>
+      <th title="Distinct overdue occurrences, deduplicated">Overdue</th>
+      <th title="Highest risk across all categories">Risk</th>
+      <th title="Oldest known days since owner update, for B/D">Oldest Wait</th>
+      <th>Status</th>
     </tr>
   </thead>
   <tbody>
     {% for row in rows %}
-    <tr>
-      <td><a href="/property-summary?file_id={{ file_id }}&property={{ row.property | urlencode }}">{{ row.property }}</a></td>
+    <tr
+      data-search="{{ (row.hotel_name ~ ' ' ~ row.hotel_code ~ ' ' ~ row.property) | lower }}"
+      data-high="{{ '1' if row.highest_risk == 'High' else '0' }}"
+      data-overdue="{{ '1' if row.unique_overdue > 0 else '0' }}"
+      data-pending="{{ '1' if row.pending_approvals > 0 else '0' }}"
+      data-review="{{ '1' if row.blocked_reason else '0' }}"
+    >
+      <td class="sticky-col"><a href="/property-summary?file_id={{ file_id }}&property={{ row.property | urlencode }}">{{ row.hotel_name }} ({{ row.hotel_code }})</a></td>
       {% for c in row.categories %}
-        <td class="risk-{{ c.risk | replace('–','none') }}">{{ c.count }}</td>
+        <td class="{{ 'risk-none' if not c.derivable else 'risk-' ~ (c.risk | replace('–','none')) }}">{{ 'N/A' if not c.derivable else c.count }}</td>
       {% endfor %}
-      <td>{{ row.high_risk_categories }}</td>
-      <td>{{ row.total_gaps }}</td>
+      <td>{{ row.unique_open }}</td>
+      <td class="{{ 'risk-High' if row.unique_overdue > 0 else '' }}">{{ row.unique_overdue }}</td>
+      <td class="risk-{{ row.highest_risk | replace('–','none') }}">{{ row.highest_risk }}</td>
+      <td>{{ (row.oldest_approval_wait ~ ' day' ~ ('s' if row.oldest_approval_wait != 1 else '')) if row.oldest_approval_wait is not none else '—' }}</td>
+      <td class="{{ 'risk-High' if row.blocked_reason else '' }}" title="{{ row.blocked_reason or '' }}">{{ 'Blocked' if row.blocked_reason else '—' }}</td>
     </tr>
     {% endfor %}
   </tbody>
 </table>
+</div>
+<p id="no-results-note" class="muted" style="display: none;">No units match the current search/filters.</p>
+
+<script>
+(function () {
+  var searchInput = document.getElementById('unit-search');
+  var checkboxes = document.querySelectorAll('.filter-cb');
+  var rows = document.querySelectorAll('#dashboard-table tbody tr');
+  var noResults = document.getElementById('no-results-note');
+
+  function applyFilters() {
+    var term = searchInput.value.trim().toLowerCase();
+    var active = {};
+    checkboxes.forEach(function (cb) { if (cb.checked) active[cb.dataset.filter] = true; });
+
+    var visibleCount = 0;
+    rows.forEach(function (row) {
+      var matchesSearch = !term || row.dataset.search.indexOf(term) !== -1;
+      var matchesFilters = true;
+      if (active.high && row.dataset.high !== '1') matchesFilters = false;
+      if (active.overdue && row.dataset.overdue !== '1') matchesFilters = false;
+      if (active.pending && row.dataset.pending !== '1') matchesFilters = false;
+      if (active.review && row.dataset.review !== '1') matchesFilters = false;
+
+      var visible = matchesSearch && matchesFilters;
+      row.style.display = visible ? '' : 'none';
+      if (visible) visibleCount++;
+    });
+    noResults.style.display = visibleCount === 0 ? '' : 'none';
+  }
+
+  searchInput.addEventListener('input', applyFilters);
+  checkboxes.forEach(function (cb) { cb.addEventListener('change', applyFilters); });
+})();
+</script>
 {% endblock %}

@@ -2,6 +2,13 @@
 .venv/
 __pycache__/
 *.pyc
+# Every real XLS/XLSX is protected, with NO exception -- including under
+# app/tests/fixtures/. The sample export contains real employee names and
+# other personal records and must never be staged or committed. Tests that
+# need it read it from the local filesystem and skip gracefully (as an
+# optional private integration check) when it isn't present; regular tests
+# use synthetic data checked into the repo instead.
 *.xls
 *.xlsx
 *.eml
+plans/

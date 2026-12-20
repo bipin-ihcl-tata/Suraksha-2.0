@@ -4,6 +4,7 @@ gunicorn==23.0.0
 jinja2==3.1.6
 httpx==0.28.1
 xlrd==2.0.2
+openpyxl==3.1.5
 python-dotenv==1.1.1
-python-multipart==0.0.20
 openai==1.109.1
+tzdata==2026.6; sys_platform == 'win32'

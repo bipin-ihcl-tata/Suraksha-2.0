@@ -62,12 +62,12 @@ Purpose: The lookup table defining the full location hierarchy the tool tracks �
 XIV. **Legislation Details** – A reference list of every legislation (Act/Rule) the tool monitors, paired with the state and department it applies to.
 Purpose: The lookup table of applicable laws underlying every compliance task in the other sheets — not a reporting sheet itself.
 
-## Confirmed category-to-sheet mapping (verified, implemented in `compliance_summary.py`)
+## Confirmed category-to-sheet mapping (verified, encoded in `app/default_plan.json`, applied by `app/executor.py`)
 
 Re-derived from scratch after the full 14-sheet review above (not assumed from an earlier pass). Verified empirically — not just by column name — before being relied on:
 
 - **A. Statutory Compliance – Not Updated on Tool** → union of `Due Compliances` + `Overdue Compliances` rows for the property, deduped by `Instance Id`. Confirmed these two sheets are **not** subsets of each other, so both must be read and unioned, not just one.
-- **B. Statutory Compliance – Pending Approver Review** → confirmed **not derivable** from this export: `Due Compliances`/`Overdue Compliances` have only one status field (`Current Status`), and across every row in the entire workbook it is always `"Not Updated"` — never any other value; `Approval Required` is `"Yes"` for every row too, so it can't serve as a proxy either; and no compliance-side equivalent of `Pending License - Approver` exists among the 14 sheets. Report as **0**, no annotation needed. `compliance_summary.py` still checks dynamically (for a future sheet/status value) rather than hardcoding this — see `category_2_compliance_pending_approval()`.
+- **B. Statutory Compliance – Pending Approver Review** → confirmed **not derivable** from this export: `Due Compliances`/`Overdue Compliances` have only one status field (`Current Status`), and across every row in the entire workbook it is always `"Not Updated"` — never any other value; `Approval Required` is `"Yes"` for every row too, so it can't serve as a proxy either; and no compliance-side equivalent of `Pending License - Approver` exists among the 14 sheets. Report as **0**, no annotation needed.
 - **C. Licenses – Renewal Due / Work In Progress** → `License` sheet rows for the property with `Status` in {Renewal Due, Work In Progress}.
 - **D. Licenses – Pending Approver Action on Tool** → `License` sheet rows for the property with `Approval Status = "Pending for Approval"`.
 - **E. Licenses Expired / Not Obtained / Not Updated** → `License` sheet rows for the property with `Status` in {Expired, Not Obtained, Not Updated}.

@@ -4,8 +4,8 @@
   --border: #e3e5e9;
   --high: #c0392b;
   --medium: #b7791f;
+  --clear: #1e7e34;
   --none: #4b5563;
-  --bg-high: #fdecea;
   --bg-medium: #fdf3e0;
 }
 
@@ -88,11 +88,16 @@ button, .button-link {
 
 .data-table th { background: #f3f4f6; }
 
-.risk-High { color: var(--high); font-weight: 600; background: var(--bg-high); }
-.risk-Medium { color: var(--medium); font-weight: 600; background: var(--bg-medium); }
+/* Text color only -- never a row/cell background. Applied to a single cell
+   (risk level, a due date, a tool status), never to a whole <tr>. */
+.risk-High { color: var(--high); font-weight: 600; }
+.risk-Medium { color: var(--medium); font-weight: 600; }
+.risk-Clear { color: var(--clear); font-weight: 400; }
 .risk-none { color: var(--none); }
 
-.overdue-row { background: var(--bg-high); }
+.tool-status-approved { color: var(--clear); font-weight: 600; }
+.tool-status-pending { color: var(--medium); font-weight: 600; }
+.tool-status-sentback { color: var(--high); font-weight: 600; }
 
 .tag {
   display: inline-block;
@@ -104,6 +109,129 @@ button, .button-link {
   vertical-align: middle;
 }
 
-.priority-urgent { font-weight: 700; }
+.banner { font-weight: 600; margin-top: 8px; }
+.warnings { color: var(--medium); font-size: 0.85rem; }
 
 .dashboard th, .dashboard td { white-space: nowrap; }
+
+/* The table can be far wider than any reasonable viewport (many category +
+   metric columns); scroll it horizontally inside its own box instead of
+   blowing out the page, and keep the property name visible while scrolling. */
+.table-scroll {
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  margin-top: 8px;
+}
+
+.table-scroll .data-table { margin-top: 0; border: none; }
+
+.sticky-col {
+  position: sticky;
+  left: 0;
+  background: #fff;
+  z-index: 1;
+  box-shadow: 1px 0 0 0 var(--border);
+}
+
+.data-table thead .sticky-col { background: #f3f4f6; z-index: 2; }
+
+.portfolio-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin: 16px 0;
+}
+
+.stat {
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 16px;
+  min-width: 140px;
+  display: flex;
+  flex-direction: column;
+}
+
+.stat-value { font-size: 1.4rem; font-weight: 700; }
+.stat-label { font-size: 0.78rem; color: var(--muted); }
+
+.warning-note {
+  background: var(--bg-medium);
+  color: #7a5100;
+  border: 1px solid var(--medium);
+  border-radius: 6px;
+  padding: 8px 12px 8px 28px;
+  font-size: 0.85rem;
+  margin: 0 0 10px 0;
+}
+
+ul.warning-note { margin-bottom: 10px; }
+ul.warning-note li + li { margin-top: 4px; }
+
+.dashboard-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 16px;
+  margin: 16px 0;
+}
+
+.dashboard-controls input[type="text"] {
+  min-width: 260px;
+}
+
+.dashboard-controls label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.85rem;
+  white-space: nowrap;
+}
+
+.report-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 8px;
+  border-bottom: 2px solid var(--ink);
+  padding-bottom: 8px;
+  margin-bottom: 4px;
+}
+
+.report-header .report-brand { font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; font-size: 0.85rem; }
+.report-header .report-date { font-size: 0.85rem; color: var(--muted); white-space: nowrap; }
+
+.report-subline { color: var(--muted); font-size: 0.85rem; margin: 0 0 18px 0; }
+
+.glance-wrap {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 24px;
+  align-items: flex-start;
+}
+
+.glance-wrap .data-table { flex: 1 1 420px; margin-top: 0; }
+
+.glance-callouts {
+  flex: 1 1 320px;
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 14px 16px;
+}
+
+.glance-callouts .callout-headline { font-weight: 700; font-size: 1.05rem; margin: 0 0 10px 0; }
+
+.callout { display: flex; gap: 10px; margin-bottom: 8px; align-items: baseline; }
+.callout:last-child { margin-bottom: 0; }
+.callout-label { font-weight: 700; white-space: nowrap; }
+.callout-overdue .callout-label { color: var(--high); }
+.callout-due .callout-label { color: var(--medium); }
+.callout-desc { color: var(--ink); font-size: 0.9rem; }
+
+.section-head { margin-top: 28px; }
+.section-head h2 { margin-bottom: 4px; }
+.action-needed { font-weight: 600; margin: 4px 0 10px 0; }
+.subsection-label { font-weight: 600; font-size: 0.85rem; color: var(--muted); margin: 14px 0 4px 0; text-transform: uppercase; letter-spacing: 0.03em; }

@@ -1,53 +1,109 @@
 {% extends "base.html" %}
-{% block title %}{{ summary.property }} — Summary{% endblock %}
+{% block title %}{{ summary.hotel_name }} ({{ summary.hotel_code }}) — Summary{% endblock %}
 {% block content %}
-<h1>{{ summary.property }}</h1>
-<p class="muted">
-  <a href="/select-property?file_id={{ file_id }}">&larr; back</a>
-  &middot; as of {{ summary.as_of }}
-</p>
 
-<h2>At a Glance</h2>
-<table class="data-table">
-  <thead><tr><th>Category</th><th>Count</th><th>Risk Level</th></tr></thead>
+{% macro tool_status_class(status) %}{% if status == 'Approved on Tool' %}tool-status-approved{% elif status == 'Pending Approval on Tool' %}tool-status-pending{% elif status == 'Sent Back' %}tool-status-sentback{% endif %}{% endmacro %}
+
+{% macro detail_table(items, show_tool_status=False) %}
+<table class="data-table detail">
+  <thead>
+    <tr>
+      <th>#</th><th>Area</th><th>Task / License</th><th>Legislation</th>
+      <th>Due Date</th><th>Overdue By</th><th>Penalty</th><th>Owner</th><th>Approver</th>
+      {% if show_tool_status %}<th>Tool Status</th>{% endif %}
+    </tr>
+  </thead>
   <tbody>
-    {% for c in summary.categories %}
-    <tr class="risk-{{ c.risk | replace('–','none') }}">
-      <td>{{ c.name }}</td>
-      <td>{{ c.count }}</td>
-      <td>{{ c.risk }}</td>
+    {% for item in items %}
+    <tr>
+      <td>{{ loop.index }}</td>
+      <td>{{ item.area or '—' }}</td>
+      <td>{{ item.label or '—' }}</td>
+      <td>{{ item.legislation or '—' }}</td>
+      <td class="{{ 'risk-High' if item.is_overdue else '' }}">{{ item.due_date | fmt_date }}</td>
+      <td class="{{ 'risk-High' if item.is_overdue else '' }}">{{ (item.overdue_days ~ ' day' ~ ('s' if item.overdue_days != 1 else '')) if item.overdue_days is not none else ('—' if not item.date_missing_warning else 'unavailable') }}</td>
+      <td>{{ item.penalty_type or '—' }}</td>
+      <td>{{ item.owner or '—' }}</td>
+      <td>{{ item.approver or '—' }}</td>
+      {% if show_tool_status %}<td class="{{ tool_status_class(item.tool_update_status) }}">{{ item.tool_update_status or '—' }}</td>{% endif %}
     </tr>
     {% endfor %}
   </tbody>
 </table>
+{% endmacro %}
 
-{% for c in summary.categories %}
-  {% if c.count > 0 %}
-  <h2>{{ c.name }} ({{ c.count }})</h2>
-  <table class="data-table detail">
-    <thead>
-      <tr>
-        <th>Area / Task</th>
-        <th>Legislation</th>
-        <th>Status</th>
-        <th>Due Date</th>
-        <th>Owner → Approver</th>
-        <th>Penalty</th>
-      </tr>
-    </thead>
+<div class="report-header">
+  <span class="report-brand">Project Suraksha &middot; Hotel {{ summary.hotel_code }}</span>
+  <span class="report-date">{{ summary.calculation_date | fmt_date }}</span>
+</div>
+<p class="report-subline">
+  {% if summary.source_report_date %}Group Delayed Summary Report dated {{ summary.source_report_date | fmt_date }} &middot; {% endif %}
+  Status calculated on {{ summary.calculation_date | fmt_date }}
+  &middot; <a href="/select-property?file_id={{ file_id }}">&larr; back to property select</a>
+</p>
+
+<h1>{{ summary.hotel_name }}</h1>
+<p>Please review the outstanding Suraksha updates for Hotel {{ summary.hotel_code }} with the owners and approvers listed below.</p>
+
+<h2>At a Glance</h2>
+<div class="glance-wrap">
+  <table class="data-table">
+    <thead><tr><th>Category</th><th>Count</th><th>Risk Level</th></tr></thead>
     <tbody>
-      {% for item in c['items'] %}
-      <tr class="{{ 'overdue-row' if item.is_overdue else '' }}">
-        <td>{{ item.label or '—' }}</td>
-        <td>{{ item.legislation or '—' }}</td>
-        <td>{{ item.status or '—' }}{% if item.is_overdue %} <span class="tag">OVERDUE</span>{% endif %}</td>
-        <td>{{ item.due_date or '—' }}</td>
-        <td>{{ item.owner or '—' }} → {{ item.approver or '—' }}</td>
-        <td>{{ item.penalty_type or '—' }}</td>
+      {% for c in summary.categories %}
+      {% set risk_display = 'Clear' if (c.derivable and c.count == 0) else c.risk %}
+      <tr title="{{ c.note or '' }}">
+        <td>{{ c.name }}</td>
+        <td>{{ 'Not available' if not c.derivable else c.count }}</td>
+        <td class="risk-{{ risk_display | replace('–','none') }}">{{ risk_display }}</td>
       </tr>
       {% endfor %}
     </tbody>
   </table>
+
+  <div class="glance-callouts">
+    {% if summary.unique_item_count %}
+    <p class="callout-headline">{{ summary.unique_item_count }} item{{ 's' if summary.unique_item_count != 1 else '' }} need action</p>
+    {% for callout in summary.glance_callouts %}
+    <div class="callout callout-{{ callout.kind }}">
+      <span class="callout-label">{{ callout.label }}</span>
+      {% if callout.description %}<span class="callout-desc">{{ callout.description }}</span>{% endif %}
+    </div>
+    {% endfor %}
+    {% else %}
+    <p class="empty">No outstanding actions were identified in the available categories.</p>
+    {% endif %}
+  </div>
+</div>
+
+{% if summary.warnings %}
+<ul class="warnings">
+  {% for w in summary.warnings %}<li>{{ w }}</li>{% endfor %}
+</ul>
+{% endif %}
+
+{% for c in summary.categories %}
+  {% if c.count > 0 %}
+  <div class="section-head">
+    <h2>{{ c.name }} ({{ c.count }})</h2>
+    {% if summary.category_notes and summary.category_notes.get(c.key) %}
+    <p class="muted">{{ summary.category_notes[c.key] }}</p>
+    {% endif %}
+  </div>
+
+  {% set overdue_items = c['items'] | selectattr('is_overdue') | list %}
+  {% set upcoming_items = c['items'] | rejectattr('is_overdue') | list %}
+  {% set is_license_category = c.key in ('C', 'D', 'E') %}
+
+  {% if overdue_items %}
+  <p class="subsection-label">Overdue ({{ overdue_items | length }})</p>
+  {{ detail_table(overdue_items, is_license_category) }}
+  {% endif %}
+
+  {% if upcoming_items %}
+  <p class="subsection-label">Due / Upcoming ({{ upcoming_items | length }})</p>
+  {{ detail_table(upcoming_items, is_license_category) }}
+  {% endif %}
   {% endif %}
 {% endfor %}
 
@@ -57,17 +113,19 @@
   <thead><tr><th>#</th><th>Action</th><th>Responsible</th><th>Deadline</th><th>Priority</th></tr></thead>
   <tbody>
     {% for a in summary.action_list %}
-    <tr class="priority-{{ a.priority | lower }}">
+    <tr>
       <td>{{ a.number }}</td>
       <td>{{ a.action }}</td>
       <td>{{ a.responsible }}</td>
-      <td>{{ a.deadline }}</td>
+      <td class="{{ 'risk-High' if a.priority == 'Critical' else '' }}">{{ a.deadline }}</td>
       <td>{{ a.priority }}</td>
     </tr>
     {% endfor %}
   </tbody>
 </table>
 {% else %}
-<p class="empty">No open action items for this property.</p>
+<p class="empty">No outstanding actions were identified in the available categories.</p>
 {% endif %}
+
+<p class="muted">Calculated as of {{ summary.calculation_date | fmt_date }}. Generated by Project Suraksha.</p>
 {% endblock %}

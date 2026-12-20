@@ -1,169 +1,160 @@
 """Generic, structure-agnostic Excel extraction.
 
-No sheet allowlist, no fixed header-row index, no category knowledge — that
-business logic now lives in the LLM agent's prompt (see `llm_agent.py` and
-`CLAUDE.md`). This module only turns workbook bytes into plain dict/list data.
+No sheet allowlist, no fixed header-row index, no category knowledge, no
+hardcoded property column, and no lossy heuristics that drop columns/rows —
+that business logic lives in the plan (`plan_schema.py`, produced by
+`planner.py` or `default_plan.json`) and is applied by `executor.py`. This
+module only turns workbook bytes into plain dict/list data, one entry per
+sheet (including hidden ones), with every row and column intact.
 """
 
-from typing import Optional
+from __future__ import annotations
 
+from datetime import date, datetime
+
+import openpyxl
 import xlrd
 
-PROPERTY_COLUMN = "Property"
-_ID_COLUMN_CANDIDATES = ("Instance Id", "Intance Id")
 _HEADER_SCAN_ROWS = 15
-_MAX_UNFILTERED_SHEET_ROWS = 50
-_MAX_CELL_CHARS = 250
+
+# Used only to *detect* which row is the header row (vocabulary score) — never
+# to decide what a column means. That's the planner/LLM's job.
+_HEADER_VOCABULARY = (
+    "property", "status", "due date", "due", "owner", "approver", "license",
+    "compliance", "legislation", "instance id", "intance id", "department",
+    "approval status", "approval required", "brand", "entity", "penalty",
+)
 
 
-def _is_hidden(wb: xlrd.book.Book, sheet_index: int) -> bool:
-    visibility = getattr(wb, "_sheet_visibility", None)
-    if visibility is None:
-        return False
-    try:
-        return visibility[sheet_index] != 0
-    except (IndexError, TypeError):
-        return False
+def _vocabulary_score(values: list) -> int:
+    score = 0
+    for v in values:
+        if isinstance(v, str) and v.strip():
+            low = v.strip().lower()
+            if any(term in low for term in _HEADER_VOCABULARY):
+                score += 1
+    return score
 
 
-def _detect_header_row(sh: xlrd.sheet.Sheet) -> int:
-    best_row, best_score = 0, -1
-    for r in range(min(_HEADER_SCAN_ROWS, sh.nrows)):
-        values = sh.row_values(r)
-        score = sum(1 for v in values if isinstance(v, str) and v.strip())
-        if score > best_score:
-            best_row, best_score = r, score
+def _text_score(values: list) -> int:
+    return sum(1 for v in values if isinstance(v, str) and v.strip())
+
+
+def _detect_header_row(row_values_fn, n_rows: int) -> int:
+    """Pick the header row by vocabulary score first, falling back to the row
+    with the most non-empty text cells on a tie (score 0 everywhere)."""
+    best_row, best_vocab, best_text = 0, -1, -1
+    for r in range(min(_HEADER_SCAN_ROWS, n_rows)):
+        values = row_values_fn(r)
+        vocab = _vocabulary_score(values)
+        text = _text_score(values)
+        if (vocab, text) > (best_vocab, best_text):
+            best_row, best_vocab, best_text = r, vocab, text
     return best_row
 
 
-def _cell_value(sh: xlrd.sheet.Sheet, wb: xlrd.book.Book, r: int, c: int):
-    v = sh.cell_value(r, c)
-    if sh.cell_type(r, c) == xlrd.XL_CELL_DATE:
-        try:
-            return xlrd.xldate_as_datetime(v, wb.datemode).date().isoformat()
-        except Exception:
-            return v
-    return v
+def _is_xlsx(file_bytes: bytes) -> bool:
+    return file_bytes[:2] == b"PK"
 
 
-def _read_sheet(wb: xlrd.book.Book, sheet_index: int) -> dict:
-    sh = wb.sheet_by_index(sheet_index)
-    header_row = _detect_header_row(sh)
-    headers = sh.row_values(header_row)
-    idx = {h.strip(): c for c, h in enumerate(headers) if isinstance(h, str) and h.strip()}
+def _read_xls(file_bytes: bytes) -> dict[str, dict]:
+    wb = xlrd.open_workbook(file_contents=file_bytes)
+    visibility = getattr(wb, "_sheet_visibility", None)
 
-    rows = []
-    for r in range(header_row + 1, sh.nrows):
-        row = {name: _cell_value(sh, wb, r, c) for name, c in idx.items()}
-        if any(v not in (None, "") for v in row.values()):
-            rows.append(row)
+    def cell_value(sh, r, c):
+        v = sh.cell_value(r, c)
+        if sh.cell_type(r, c) == xlrd.XL_CELL_DATE:
+            try:
+                return xlrd.xldate_as_datetime(v, wb.datemode).date().isoformat()
+            except Exception:
+                return v
+        return v
 
-    return {
-        "hidden": _is_hidden(wb, sheet_index),
-        "headers": list(idx.keys()),
-        "rows": rows,
-    }
+    sheets: dict[str, dict] = {}
+    for i, name in enumerate(wb.sheet_names()):
+        sh = wb.sheet_by_index(i)
+
+        # Every row, every column, with no header-row model applied -- needed for
+        # sparse label/value sheets (e.g. a cover sheet's "Generated on: <date>")
+        # that don't fit the tabular header+rows shape at all, and reused below
+        # to derive the tabular headers/rows without re-reading cells twice.
+        raw_rows = [[cell_value(sh, r, c) for c in range(sh.ncols)] for r in range(sh.nrows)]
+
+        def row_values(r, _rows=raw_rows):
+            return _rows[r]
+
+        header_row = _detect_header_row(row_values, sh.nrows)
+        headers = raw_rows[header_row] if raw_rows else []
+        idx = {h.strip(): c for c, h in enumerate(headers) if isinstance(h, str) and h.strip()}
+
+        rows = []
+        for r in range(header_row + 1, sh.nrows):
+            row = {name_: raw_rows[r][c] for name_, c in idx.items()}
+            if any(v not in (None, "") for v in row.values()):
+                rows.append(row)
+
+        hidden = False
+        if visibility is not None:
+            try:
+                hidden = visibility[i] != 0
+            except (IndexError, TypeError):
+                hidden = False
+
+        sheets[name] = {
+            "hidden": hidden,
+            "header_row": header_row,
+            "headers": list(idx.keys()),
+            "rows": rows,
+            "raw_rows": raw_rows,
+        }
+    return sheets
+
+
+def _read_xlsx(file_bytes: bytes) -> dict[str, dict]:
+    import io
+
+    def convert_cell(v):
+        if isinstance(v, datetime):
+            return v.date().isoformat()
+        if isinstance(v, date):
+            return v.isoformat()
+        return v
+
+    wb = openpyxl.load_workbook(io.BytesIO(file_bytes), read_only=True, data_only=True)
+    sheets: dict[str, dict] = {}
+    for ws in wb.worksheets:
+        all_rows = [[convert_cell(v) for v in row] for row in ws.iter_rows(values_only=True)]
+        n_rows = len(all_rows)
+
+        def row_values(r, _rows=all_rows):
+            return list(_rows[r]) if r < len(_rows) else []
+
+        header_row = _detect_header_row(row_values, n_rows)
+        headers = all_rows[header_row] if header_row < n_rows else []
+        idx = {h.strip(): c for c, h in enumerate(headers) if isinstance(h, str) and h.strip()}
+
+        rows = []
+        for r in range(header_row + 1, n_rows):
+            raw = all_rows[r]
+            row = {name_: (raw[c] if c < len(raw) else None) for name_, c in idx.items()}
+            if any(v not in (None, "") for v in row.values()):
+                rows.append(row)
+
+        sheets[ws.title] = {
+            "hidden": ws.sheet_state != "visible",
+            "header_row": header_row,
+            "headers": list(idx.keys()),
+            "rows": rows,
+            "raw_rows": all_rows,
+        }
+    wb.close()
+    return sheets
 
 
 def extract_workbook(file_bytes: bytes) -> dict[str, dict]:
-    """Dump every sheet in the workbook (including hidden ones) to plain data."""
-    wb = xlrd.open_workbook(file_contents=file_bytes)
-    return {name: _read_sheet(wb, i) for i, name in enumerate(wb.sheet_names())}
-
-
-def list_properties(extracted: dict[str, dict]) -> list[str]:
-    props: set[str] = set()
-    for sheet in extracted.values():
-        if PROPERTY_COLUMN not in sheet["headers"]:
-            continue
-        for row in sheet["rows"]:
-            p = row.get(PROPERTY_COLUMN)
-            if p:
-                props.add(p)
-    return sorted(props)
-
-
-def resolve_property(extracted: dict[str, dict], code: str) -> list[str]:
-    code = code.strip()
-    return sorted({p for p in list_properties(extracted) if code in p})
-
-
-def _drop_verbose_columns(rows: list[dict]) -> list[dict]:
-    """Drop columns that are consistently long free-text (legal clause/
-    description/penalty text, often 1-4k+ chars) so they don't dominate the
-    LLM payload. This is a generic per-column size statistic, not a
-    column-name allowlist: identifying fields the report actually needs
-    (Legislation, Compliance/License titles, dates, names) stay well under
-    this cap in practice; verbose legal prose doesn't. Dropping the whole
-    column (rather than truncating each cell) avoids sending unreadable
-    half-sentence fragments that nothing downstream uses anyway.
-    """
-    if not rows:
-        return rows
-    max_len: dict[str, int] = {}
-    for row in rows:
-        for k, v in row.items():
-            if isinstance(v, str):
-                max_len[k] = max(max_len.get(k, 0), len(v))
-    verbose_cols = {k for k, length in max_len.items() if length > _MAX_CELL_CHARS}
-    if not verbose_cols:
-        return rows
-    return [{k: v for k, v in row.items() if k not in verbose_cols} for row in rows]
-
-
-def _id_column(headers: list[str]) -> Optional[str]:
-    for c in _ID_COLUMN_CANDIDATES:
-        if c in headers:
-            return c
-    return None
-
-
-def _drop_redundant_sheets(filtered: dict[str, dict]) -> dict[str, dict]:
-    """Drop sheets whose rows (matched by an Instance Id-like column) are a
-    subset of another sheet's rows already in the payload -- the same
-    record viewed from a different filtered angle (e.g. a "pending
-    owner/approver action" sheet vs. the master sheet it's filtered from)
-    adds nothing but duplicate tokens. Detected statistically (by ID-set
-    containment), not by sheet name, so it generalizes to any workbook with
-    this pattern rather than assuming this one's sheet names.
-    """
-    id_sets: dict[str, set] = {}
-    for name, sheet in filtered.items():
-        col = _id_column(sheet["headers"])
-        if col and sheet["rows"]:
-            ids = {row.get(col) for row in sheet["rows"] if row.get(col) not in (None, "")}
-            if ids:
-                id_sets[name] = ids
-
-    redundant: set[str] = set()
-    for b_name, b_ids in id_sets.items():
-        for a_name, a_ids in id_sets.items():
-            if a_name == b_name or b_name in redundant:
-                continue
-            same_size = len(a_ids) == len(b_ids)
-            if b_ids <= a_ids and (len(a_ids) > len(b_ids) or (same_size and a_name < b_name)):
-                redundant.add(b_name)
-                break
-
-    return {name: sheet for name, sheet in filtered.items() if name not in redundant}
-
-
-def filter_to_property(extracted: dict[str, dict], property_string: str) -> dict[str, dict]:
-    """Keep only rows for `property_string` on sheets that have a Property column;
-    pass small reference/lookup sheets (no Property column) through unfiltered, but
-    drop large ones (e.g. portfolio-wide Location/Legislation Details, often
-    thousands of rows spanning every property) since they can't be specific to a
-    single property and would otherwise dominate the payload for no benefit.
-    """
-    filtered: dict[str, dict] = {}
-    for name, sheet in extracted.items():
-        if PROPERTY_COLUMN in sheet["headers"]:
-            rows = [row for row in sheet["rows"] if row.get(PROPERTY_COLUMN) == property_string]
-            filtered[name] = {"hidden": sheet["hidden"], "headers": sheet["headers"], "rows": _drop_verbose_columns(rows)}
-        elif len(sheet["rows"]) <= _MAX_UNFILTERED_SHEET_ROWS:
-            filtered[name] = {
-                "hidden": sheet["hidden"],
-                "headers": sheet["headers"],
-                "rows": _drop_verbose_columns(sheet["rows"]),
-            }
-    return _drop_redundant_sheets(filtered)
+    """Dump every sheet in the workbook (including hidden ones) to plain data:
+    `{sheet_name: {hidden, header_row, headers, rows}}`. Reader is chosen by
+    file signature, not extension, so a mis-named file still parses."""
+    if _is_xlsx(file_bytes):
+        return _read_xlsx(file_bytes)
+    return _read_xls(file_bytes)

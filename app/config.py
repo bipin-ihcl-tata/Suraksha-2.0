@@ -36,6 +36,18 @@ class Settings:
     azure_openai_api_key: str
     azure_openai_api_version: str
     azure_openai_deployment_name: str
+    plan_store_dir: str
+    plan_confidence_min: float
+    timezone: str
+    profile_sample_rows: int
+    profile_distinct_max: int
+    mask_names_in_profile: bool
+    narrative_llm: bool
+    admin_api_key: str
+
+
+def _bool_env(name: str, default: str = "false") -> bool:
+    return os.environ.get(name, default).strip().lower() in ("1", "true", "yes", "on")
 
 
 @lru_cache
@@ -60,4 +72,12 @@ def get_settings() -> Settings:
         azure_openai_api_key=os.environ["AZURE_OPENAI_API_KEY"],
         azure_openai_api_version=os.environ["AZURE_OPENAI_API_VERSION"],
         azure_openai_deployment_name=os.environ["AZURE_OPENAI_DEPLOYMENT_NAME"],
+        plan_store_dir=os.environ.get("PLAN_STORE_DIR", "./plans"),
+        plan_confidence_min=float(os.environ.get("PLAN_CONFIDENCE_MIN", "0.85")),
+        timezone=os.environ.get("TIMEZONE", "Asia/Kolkata"),
+        profile_sample_rows=int(os.environ.get("PROFILE_SAMPLE_ROWS", "5")),
+        profile_distinct_max=int(os.environ.get("PROFILE_DISTINCT_MAX", "30")),
+        mask_names_in_profile=_bool_env("MASK_NAMES_IN_PROFILE"),
+        narrative_llm=_bool_env("NARRATIVE_LLM"),
+        admin_api_key=os.environ.get("ADMIN_API_KEY", ""),
     )
