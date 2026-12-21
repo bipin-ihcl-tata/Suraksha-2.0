@@ -101,7 +101,7 @@ def _is_overdue(row: dict, today: date) -> bool:
 
 def _occurrence_key(row: dict) -> str:
     """One stable key per occurrence, carried through category counts, the
-    banner, actions and the dashboard -- never process-local object identity.
+    actions and the dashboard -- never process-local object identity.
     Scoped by record type (compliance vs licence) first, so a licence can
     never collapse together with a statutory task just because a raw id
     happens to match."""

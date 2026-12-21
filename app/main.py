@@ -283,7 +283,10 @@ async def dashboard(request: Request, file_id: str):
                 "property": prop,
                 "hotel_name": summary["hotel_name"],
                 "hotel_code": summary["hotel_code"],
-                "categories": [{"name": c["name"], "count": c["count"], "risk": c["risk"], "derivable": c["derivable"]} for c in categories],
+                "categories": [
+                    {k: c[k] for k in ("name", "count", "risk", "derivable", "assumed_zero")}
+                    for c in categories
+                ],
                 "highest_risk": _highest_risk(categories),
                 "unique_open": summary["unique_item_count"],
                 "unique_overdue": actions.unique_overdue_count(categories),

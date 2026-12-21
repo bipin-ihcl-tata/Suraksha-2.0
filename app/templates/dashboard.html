@@ -59,7 +59,8 @@
     >
       <td class="sticky-col"><a href="/property-summary?file_id={{ file_id }}&property={{ row.property | urlencode }}">{{ row.hotel_name }} ({{ row.hotel_code }})</a></td>
       {% for c in row.categories %}
-        <td class="{{ 'risk-none' if not c.derivable else 'risk-' ~ (c.risk | replace('–','none')) }}">{{ 'N/A' if not c.derivable else c.count }}</td>
+        {% set show_count = c.derivable or c.assumed_zero %}
+        <td class="{{ 'risk-' ~ (c.risk | replace('–','none')) if show_count else 'risk-none' }}">{{ c.count if show_count else 'N/A' }}</td>
       {% endfor %}
       <td>{{ row.unique_open }}</td>
       <td class="{{ 'risk-High' if row.unique_overdue > 0 else '' }}">{{ row.unique_overdue }}</td>

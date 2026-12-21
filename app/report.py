@@ -16,12 +16,27 @@ CATEGORY_NAMES = {
     "E": "Licenses Expired / Not Obtained / Not Updated",
 }
 
+_CATEGORY_ACTIONS = {
+    "A": "Owners must update the listed compliance records in Suraksha.",
+    "B": "Approvers must review the submitted records and approve them in Suraksha.",
+    "C": "Owners must confirm renewal with the licensing authority and update Suraksha.",
+    "D": "Approvers must review the licence updates and approve them in Suraksha.",
+    "E": "Owners must renew expired licences, obtain missing licences or update existing records as applicable.",
+}
+
+
+def _action_needed(category: dict) -> str:
+    key = category["key"]
+    if key == "A" and any(item.get("is_overdue") for item in category["items"]):
+        return "Owners must update compliance records in Suraksha, starting with overdue items."
+    return _CATEGORY_ACTIONS[key]
+
 
 def _at_a_glance_table(categories: list[dict]) -> str:
     lines = ["| Category | Count | Risk Level |", "|---|---|---|"]
     for cat in categories:
         name = CATEGORY_NAMES[cat["key"]]
-        if not cat.get("derivable", True):
+        if not cat["derivable"] and not cat["assumed_zero"]:
             lines.append(f"| {name} | Not available in this file | – |")
             continue
         count = cat["count"]
@@ -31,65 +46,52 @@ def _at_a_glance_table(categories: list[dict]) -> str:
     return "\n".join(lines)
 
 
-_NEAR_EXPIRY_WINDOW_DAYS = 14
+def _deadline_description(rows: list[dict], by_occurrence: dict) -> str:
+    """Keep every deadline useful even when a narrative edit is missing or rejected."""
+    groups = [by_occurrence[row["occurrence_key"]] for row in rows]
+    if rows[0]["is_overdue"]:
+        oldest = max((i.get("overdue_days") or 0 for group in groups for i in group.values()), default=0)
+        if oldest:
+            return f"The oldest item is {oldest} day{'s' if oldest != 1 else ''} overdue. Address it first."
+        return "Follow up with the responsible owners and approvers immediately."
+    if not rows[0]["deadline_date"]:
+        return "Confirm the missing due dates with the responsible teams."
+    if all(set(group) == {"A"} for group in groups):
+        areas = {group["A"].get("area") for group in groups}
+        area = next(iter(areas)) if len(areas) == 1 else None
+        return f"{area or 'Owners'} must update the listed compliance records in Suraksha."
+    if all(set(group) == set(groups[0]) for group in groups) and len(groups[0]) == 1:
+        return _CATEGORY_ACTIONS[next(iter(groups[0]))]
+    statutory = sum("A" in group or "B" in group for group in groups)
+    licences = len(rows) - statutory
+    if statutory and licences:
+        return (f"Complete {statutory} statutory update{'s' if statutory != 1 else ''} "
+                f"and {licences} licence action{'s' if licences != 1 else ''}.")
+    return "Complete the updates and approvals listed for this deadline."
 
 
-def _nearest_upcoming_expiry(categories: list[dict]) -> tuple[int, int] | None:
-    """(count, days) of the licenses nearest to expiry among not-yet-overdue
-    C items, when any fall within the near-term window -- `None` otherwise."""
-    cat_c = next((c for c in categories if c["key"] == "C" and c.get("derivable", True)), None)
-    if not cat_c:
-        return None
-    upcoming_days = [i["days_remaining"] for i in cat_c["items"] if not i.get("is_overdue") and i.get("days_remaining") is not None]
-    upcoming_days = [d for d in upcoming_days if d <= _NEAR_EXPIRY_WINDOW_DAYS]
-    if not upcoming_days:
-        return None
-    nearest = min(upcoming_days)
-    return sum(1 for d in upcoming_days if d == nearest), nearest
-
-
-def _banner(categories: list[dict]) -> str:
-    # One shared unique-overdue calculation, used everywhere (JSON, HTML, PDF, dashboard) --
-    # never the raw per-category sum, which double-counts a license overdue in both C and D.
-    unique = actions.unique_item_count(categories)
-    overdue = actions.unique_overdue_count(categories)
-    expired = sum(
-        1 for cat in categories if cat["key"] == "E" and cat.get("derivable", True)
-        for item in cat["items"] if item.get("status") == "Expired"
-    )
-    if unique == 0:
-        return ZERO_ACTIONS_TEXT
-
-    total_line = f"{unique} items require action." if unique != 1 else "1 item requires action."
-    if expired:
-        urgent = f" {expired} license{'s have' if expired != 1 else ' has'} already expired."
-    elif overdue:
-        urgent = f" {overdue} {'are' if overdue != 1 else 'is'} already overdue."
-    else:
-        urgent = f" None of the {unique} item{'s are' if unique != 1 else ' is'} overdue yet."
-
-    nearest = _nearest_upcoming_expiry(categories)
-    if nearest:
-        count, days = nearest
-        urgent += f" {count} license{'s' if count != 1 else ''} expire{'s' if count == 1 else ''} within {days} day{'s' if days != 1 else ''}."
-    return total_line + urgent
-
-
-def _glance_callouts(action_list: list[dict], today: date) -> list[dict]:
-    """Deterministic urgency buckets for the At a Glance callouts: one bucket
-    for everything already overdue (across every category, combined), then
-    one bucket per distinct remaining due date -- counts and labels straight
-    off the already-deduped action list (one row per occurrence), never a
-    re-derivation that could drift from it. A narrative `description` line
-    may be overlaid per bucket later (app/narrator.py); `label` and `count`
-    are never touched by that overlay."""
+def _glance_callouts(action_list: list[dict], categories: list[dict], today: date) -> list[dict]:
+    """Group the consolidated actions once, including overlapping licences only once."""
     if not action_list:
         return []
+
+    by_occurrence = {}
+    for cat in categories:
+        for item in cat["items"]:
+            by_occurrence.setdefault(item["occurrence_key"], {})[cat["key"]] = item
+
+    def bucket(rows: list[dict], label: str, kind: str) -> dict:
+        return {
+            "label": label, "kind": kind, "count": len(rows),
+            "is_today": not rows[0]["is_overdue"] and rows[0]["deadline_date"] == today.isoformat(),
+            "action_numbers": [row["number"] for row in rows],
+            "description": _deadline_description(rows, by_occurrence),
+        }
 
     overdue = [r for r in action_list if r["is_overdue"]]
     buckets = []
     if overdue:
-        buckets.append({"label": f"{len(overdue)} overdue", "count": len(overdue), "kind": "overdue", "description": None})
+        buckets.append(bucket(overdue, f"{len(overdue)} overdue", "overdue"))
 
     by_date: dict[str | None, list[dict]] = {}
     for row in action_list:
@@ -103,7 +105,7 @@ def _glance_callouts(action_list: list[dict], today: date) -> list[dict]:
         else:
             due = date.fromisoformat(due_iso)
             label = f"{len(rows)} due today" if due == today else f"{len(rows)} due {fmt_short_date(due)}"
-        buckets.append({"label": label, "count": len(rows), "kind": "due", "description": None})
+        buckets.append(bucket(rows, label, "due"))
 
     return buckets
 
@@ -151,12 +153,11 @@ def _approval_ageing_note(items: list[dict]) -> str | None:
     )
 
 
-def _detail_section(cat_key: str, items: list[dict], observation: str | None) -> str:
+def _detail_section(cat_key: str, items: list[dict], action_needed: str) -> str:
     name = CATEGORY_NAMES[cat_key]
     parts = [f"### {name} ({len(items)})"]
 
-    if observation:
-        parts.append(observation)
+    parts.append(f"**Action needed** — {action_needed}")
 
     overdue_items = [i for i in items if i.get("is_overdue")]
     pending_items = [i for i in items if not i.get("is_overdue")]
@@ -192,24 +193,17 @@ def build_markdown(summary: dict) -> str:
     """Render the same final display fields used by the HTML and JSON responses."""
     name, code = summary["hotel_name"], summary["hotel_code"]
     header = f"## At a Glance — {name} ({code})" if code else f"## At a Glance — {name}"
-    parts = [header, "", _at_a_glance_table(summary["categories"]), "", summary["banner"], ""]
+    parts = [header, "", _at_a_glance_table(summary["categories"]), ""]
+    if summary["unique_item_count"]:
+        parts.extend([f"### {summary['action_heading']}", ""])
     for bucket in summary["glance_callouts"]:
         detail = bucket.get("description")
         parts.append(f"- **{bucket['label']}**" + (f" — {detail}" if detail else ""))
     for warning in summary["warnings"]:
         parts.append(f"- {warning}")
-    for issue in summary.get("validation", {}).get("rejected_fields", []):
-        scope = ""
-        if "action_number" in issue:
-            scope = f"Action #{issue['action_number']} · "
-        elif "category" in issue:
-            scope = f"Section {issue['category']} · "
-        elif "callout" in issue:
-            scope = summary["glance_callouts"][issue["callout"] - 1]["label"] + " · "
-        parts.append(f"- {scope}{issue['field'].replace('_', ' ')} · {issue['reason']}")
     for cat in summary["categories"]:
         if cat["derivable"] and cat["items"]:
-            note = summary.get("category_notes", {}).get(cat["key"])
+            note = summary["category_notes"][cat["key"]]
             parts.extend(["", _detail_section(cat["key"], cat["items"], note)])
     parts.extend(["", "### Consolidated Action List", _action_list_table(summary["action_list"])])
     return "\n".join(parts)
@@ -252,20 +246,27 @@ def assemble(property_string: str, today: date, executor_result: dict, data: dic
 
     categories_out = []
     for cat in categories:
-        risk_level = risk.category_risk(cat["items"], cat["derivable"]) if cat["derivable"] else "–"
+        # Category B alone defaults to zero when approval data is unavailable.
+        # Keep the source flag intact for classification and approval ageing.
+        assumed_zero = cat["key"] == "B" and not cat["derivable"]
+        count = len(cat["items"]) if cat["derivable"] else 0
+        risk_level = risk.category_risk(cat["items"], cat["derivable"])
+        if cat["key"] == "B" and count == 0:
+            risk_level = "Clear"
         categories_out.append(
             {
                 "key": cat["key"],
                 "name": CATEGORY_NAMES[cat["key"]],
-                "count": len(cat["items"]) if cat["derivable"] else 0,
+                "count": count,
                 "risk": risk_level,
                 "items": [_item_out(i) for i in cat["items"]],
                 "derivable": cat["derivable"],
-                "note": cat["note"],
+                "assumed_zero": assumed_zero,
+                "note": None if assumed_zero else cat["note"],
             }
         )
 
-    warnings = [f"{CATEGORY_NAMES[c['key']]}: {c['note']}" for c in categories if not c["derivable"] and c["note"]]
+    warnings = [f"{c['name']}: {c['note']}" for c in categories_out if not c["derivable"] and c["note"]]
 
     conflicted = [i for c in categories for i in c["items"] if i.get("reconciliation_conflicts")]
     if conflicted:
@@ -304,14 +305,13 @@ def assemble(property_string: str, today: date, executor_result: dict, data: dic
         "as_of": today.isoformat(),
         "categories": categories_out,
         "action_list": action_list,
-        "banner": _banner(categories),
-        "glance_callouts": _glance_callouts(action_list, today),
+        "action_heading": "1 item needs action" if unique == 1 else f"{unique} items need action",
+        "glance_callouts": _glance_callouts(action_list, categories_out, today),
+        "category_notes": {c["key"]: _action_needed(c) for c in categories_out if c["count"]},
         "unique_item_count": unique,
         "warnings": warnings,
         "needs_review": bool(conflicted),
-        # The one shared unique-overdue calculation, used everywhere (banner, dashboard,
-        # JSON) -- never the raw per-category sum, which double-counts a license overdue
-        # in more than one category at once.
+        # A licence overdue in multiple categories still counts once.
         "overdue_count": actions.unique_overdue_count(categories),
         "approval_ageing": _approval_ageing_summary(categories),
         "city": city,

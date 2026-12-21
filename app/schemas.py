@@ -14,6 +14,7 @@ class CategoryOut(BaseModel):
     risk: str
     items: list[dict] = []
     derivable: bool = True
+    assumed_zero: bool = False
     note: str | None = None
 
 
@@ -39,6 +40,8 @@ class RejectedField(BaseModel):
 class NarrativeValidation(BaseModel):
     status: Literal["not_required", "passed", "rejected", "unavailable", "narration_failed"]
     reviewed_fields: int
+    correction_attempts: int = 0
+    corrected_fields: int = 0
     rejected_fields: list[RejectedField]
 
 
@@ -48,7 +51,7 @@ class SummaryResponse(BaseModel):
     categories: list[CategoryOut]
     action_list: list[ActionItemOut]
     markdown_report: str
-    banner: str | None = None
+    action_heading: str
     glance_callouts: list[dict] = []
     unique_item_count: int | None = None
     warnings: list[str] = []
@@ -64,4 +67,3 @@ class SummaryResponse(BaseModel):
     source_period: str | None = None
     intro_text: str | None = None
     category_notes: dict[str, str] = {}
-    banner_original: str | None = None  # the deterministic banner, if the narrator overlaid a rewrite

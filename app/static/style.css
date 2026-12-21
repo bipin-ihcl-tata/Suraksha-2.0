@@ -109,7 +109,6 @@ button, .button-link {
   vertical-align: middle;
 }
 
-.banner { font-weight: 600; margin-top: 8px; }
 .warnings { color: var(--medium); font-size: 0.85rem; }
 
 .dashboard th, .dashboard td { white-space: nowrap; }
@@ -205,33 +204,35 @@ ul.warning-note li + li { margin-top: 4px; }
 
 .report-subline { color: var(--muted); font-size: 0.85rem; margin: 0 0 18px 0; }
 
-.glance-wrap {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 24px;
-  align-items: flex-start;
-}
-
-.glance-wrap .data-table { flex: 1 1 420px; margin-top: 0; }
-
+.detail-scroll { overflow-x: auto; }
 .glance-callouts {
-  flex: 1 1 320px;
-  background: #fff;
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 14px 16px;
+  margin-top: 24px;
+  padding-bottom: 20px;
+  border-bottom: 1px solid #9ca3af;
 }
 
-.glance-callouts .callout-headline { font-weight: 700; font-size: 1.05rem; margin: 0 0 10px 0; }
+.glance-callouts h2 { font-size: 1.35rem; margin: 0 0 16px; }
+.glance-callouts dl { margin: 0; }
+.callout {
+  display: grid;
+  grid-template-columns: 8.75rem minmax(0, 1fr);
+  gap: 18px;
+  font-size: 1.1rem;
+  line-height: 1.3;
+}
+.callout + .callout { margin-top: 18px; }
+.callout-label { font-weight: 700; }
+.callout-overdue .callout-label { color: #c91c15; }
+.callout-today .callout-label { color: #a84a00; }
+.callout-desc { margin: 0; overflow-wrap: anywhere; }
 
-.callout { display: flex; gap: 10px; margin-bottom: 8px; align-items: baseline; }
-.callout:last-child { margin-bottom: 0; }
-.callout-label { font-weight: 700; white-space: nowrap; }
-.callout-overdue .callout-label { color: var(--high); }
-.callout-due .callout-label { color: var(--medium); }
-.callout-desc { color: var(--ink); font-size: 0.9rem; }
+@media (max-width: 580px) {
+  .container { padding: 16px; }
+  .callout { grid-template-columns: 1fr; gap: 4px; font-size: 1rem; }
+  .glance-wrap .data-table :is(th, td) { padding: 7px 5px; }
+}
 
 .section-head { margin-top: 28px; }
-.section-head h2 { margin-bottom: 4px; }
-.action-needed { font-weight: 600; margin: 4px 0 10px 0; }
+.section-head h2 { margin: 0 0 8px; }
+.action-needed { margin: 0 0 12px; line-height: 1.4; }
 .subsection-label { font-weight: 600; font-size: 0.85rem; color: var(--muted); margin: 14px 0 4px 0; text-transform: uppercase; letter-spacing: 0.03em; }

@@ -151,7 +151,7 @@ def unique_overdue_count(categories: list[dict]) -> int:
     """Distinct overdue occurrences, deduped by `occurrence_key` -- a licence
     overdue in both C and D (e.g. renewal due *and* pending approval) counts
     once, same principle as `unique_item_count`. The one shared overdue
-    calculation used everywhere (banner, JSON, HTML, PDF, dashboard) -- never
+    calculation used everywhere (JSON, HTML, Markdown, dashboard) -- never
     a raw per-category sum, which double-counts cross-category overlaps."""
     keys: set = set()
     for cat in categories:

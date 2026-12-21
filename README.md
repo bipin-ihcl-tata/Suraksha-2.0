@@ -21,14 +21,14 @@ Narrator LLM
   ↓
 Validation Agent
   ↓
-Retry missing or rejected fields once  (proposed)
+Correct and recheck rejected edits only (up to 2 rounds)
   ↓
 Final Validated JSON
   ↓
 Copilot Studio → Outlook Draft  (planned integration)
 ```
 
-The current validation agent checks only submitted edits. Missing fields stay unchanged, and rejected edits set `needs_review` to `true`. The backend returns JSON without retrying individual fields. Copilot Studio would handle the Outlook draft.
+The reviewer checks only submitted edits. Each correction round sends the outstanding rejections to the narrator in one batch, with the original wording, last rejected draft and specific feedback. The reviewer checks only the revised text against the original facts. Approved edits stay in place. After two correction attempts, any unresolved fields use safe defaults.
 
 The Command Centre uses the Python results and skips narration and review. See [review outcomes](#decide-when-a-report-needs-review) and [backend modules](#how-the-backend-works).
 
@@ -76,7 +76,7 @@ The report shows **At a Glance**, category details and a **Consolidated Action L
 
 **Use the unique totals.** A licence can appear in multiple categories. For example, an expired licence awaiting approval appears in D and E, with one consolidated action covering renewal and approval. Both responsible parties are retained. The action list and overdue callouts count the occurrence once. Separate reporting periods for a recurring task remain distinct.
 
-**Check availability before interpreting zero.** When `derivable` is `false`, the source cannot establish a category count. Display “Not available” even if the JSON count is zero. The bundled workbook layout has this limitation for category B.
+**Statutory approvals (category B).** When the workbook lacks statutory approval data, the report assumes no pending approvals and shows **0 / Clear**. The API marks this case with `assumed_zero: true` and `derivable: false`. When the workbook supplies approval data, the report uses the actual count and risk. Other unavailable categories still display “Not available”.
 
 | Measure | Rule |
 | --- | --- |
@@ -104,7 +104,7 @@ Codes are matched exactly after trimming whitespace and ignoring case. `COIHCL` 
 ### Choose what to display
 
 - Use `hotel_code`, `hotel_name`, `source_report_date` and `calculation_date` to identify the report.
-- Use `unique_item_count`, `overdue_count`, `banner` and `glance_callouts` for the overview.
+- Use `glance_callouts` for the overdue, due today and upcoming groups. The API also provides `unique_item_count` and `overdue_count` for calculations. The `banner` and `banner_original` fields have been removed.
 - Use `categories`, `category_notes` and `approval_ageing` for details. Display `penalty_type` in the penalty column. A retained `penalty_type_original` can contain the full source paragraph.
 - Use `action_list` for responsibilities, deadlines and priorities. `deadline` is a display label and `deadline_date` is an ISO date or null.
 - Use `markdown_report` for a formatted report. HTML, Markdown and JSON share the final reviewed wording. For an HTML email, build the body from the structured fields in the downstream workflow.
@@ -118,12 +118,12 @@ A successful HTTP response can still carry a review flag. Check `needs_review`, 
 | `validation.status` | What the report contains |
 | --- | --- |
 | `not_required` | No edits needed review. This includes disabled narration, no open items or no eligible changes. |
-| `passed` | All reviewed edits were accepted. |
+| `passed` | All reviewed edits were accepted initially or after correction. |
 | `rejected` | Approved edits were applied. Withheld edits are listed in `validation.rejected_fields` with a reason and the relevant action, category or callout where applicable. |
-| `unavailable` | The reviewer failed or returned an invalid or incomplete verdict. All proposed edits were withheld. |
+| `unavailable` | The reviewer failed or returned an invalid or incomplete verdict. Earlier approvals stand. Unverified wording is withheld. |
 | `narration_failed` | The narrator failed. The report uses source-based wording. |
 
-The last three statuses set `needs_review` to true. `validation.reviewed_fields` gives the number of edits reviewed. With narration enabled, displayed penalties are limited to 100 characters. If a long penalty has no approved short version, the report directs the reader to the workbook.
+The last three statuses set `needs_review` to true. The API reports distinct edits reviewed in `validation.reviewed_fields`, correction rounds in `validation.correction_attempts` (0–2) and accepted fixes in `validation.corrected_fields`. AI review diagnostics stay in API metadata and logs. Hotel HTML and Markdown retain source and compliance warnings. With narration enabled, displayed penalties are limited to 100 characters. If a long penalty has no approved short version, the report directs the reader to the workbook.
 
 ## How the backend works
 
